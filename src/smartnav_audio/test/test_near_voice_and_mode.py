@@ -10,7 +10,8 @@ from collections import deque
 import numpy as np
 import pytest
 
-if importlib.util.find_spec("sounddevice") is None:
+# 先看 sys.modules：別的測試檔可能已經放了替身（替身沒有 __spec__，find_spec 會丟 ValueError）
+if "sounddevice" not in sys.modules and importlib.util.find_spec("sounddevice") is None:
     _sd = types.ModuleType("sounddevice")
     _sd.__getattr__ = lambda name: type(name, (), {})
     sys.modules["sounddevice"] = _sd
