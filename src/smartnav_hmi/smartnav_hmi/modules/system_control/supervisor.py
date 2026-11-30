@@ -71,15 +71,19 @@ class LaunchSupervisor:
             thread.start()
             return True, op.copy()
 
-    def request_scenario(self, key: str, steps: list[tuple[str, str, str | None]]) -> tuple[bool, dict]:
-        """情境同樣是背景 operation；步驟在 worker 內同步收斂。"""
+    def request_scenario(self, key: str, steps: list[tuple[str, str, str | None]], before=None) -> tuple[bool, dict]:
+        """情境同樣是背景 operation；步驟在 worker 內同步收斂。
+
+        before：★ 2026-11-30 開單元之前要先做的事（寫展場設定）。放在 worker 裡，情境被擋下（另一個正在套用）時
+        就不會先把設定改掉；丟例外＝整個情境不做。
+        """
         with self._lock:
             if any(o.get("scope") == "scenario" and o.get("status") in ("queued", "running") for o in self._operations.values()):
                 return False, {"message": "另一個情境正在套用"}
             if any(o.get("scope") == "unit" and o.get("status") in ("queued", "running") for o in self._operations.values()):
                 return False, {"message": "有單元正在啟停，請完成後再套用情境"}
             op = self._new_operation("scenario", key, "apply", None)
-            thread = threading.Thread(target=self._run_scenario, args=(op["operation_id"], steps), daemon=True)
+            thread = threading.Thread(target=self._run_scenario, args=(op["operation_id"], steps, before), daemon=True)
             thread.start()
             return True, op.copy()
 
@@ -214,16 +218,26 @@ class LaunchSupervisor:
                 if self._unit_ops.get(unit) == op_id:
                     self._unit_ops.pop(unit, None)
 
-    def _run_scenario(self, op_id: str, steps: list[tuple[str, str, str | None]]) -> None:
+    def _run_scenario(self, op_id: str, steps: list[tuple[str, str, str | None]], before=None) -> None:
         self._set(op_id, status="running", phase="running", message="情境套用中")
         outcomes = []
         ok_all = True
-        for unit, action, variant in steps:
+        if before is not None:
+            try:
+                before()
+            except Exception as exc:  # noqa: BLE001 — 設定沒寫成功就不能往下開（不行駛是安全設定）
+                self._set(op_id, status="failed", phase="failed", message=f"設定沒有寫成功，什麼都沒開：{exc}")
+                return
+        for i, (unit, action, variant) in enumerate(steps):
             ok, msg = self.run_unit_sync(unit, action, variant)
             outcomes.append({"unit": unit, "action": action, "variant": variant, "success": ok, "message": msg})
             with self._lock:
                 self._operations[op_id]["steps"] = outcomes
             ok_all = ok_all and ok
+            # ★ 2026-11-30：分階段啟動 —— 後面還有要開的，才需要等這個單元就緒（after_start 由 manager 設定）
+            wait = getattr(self, "after_start", {}).get(unit)
+            if wait is not None and ok and action == "start" and any(a == "start" for _u, a, _v in steps[i + 1:]):
+                wait()
         self._set(
             op_id,
             status="succeeded" if ok_all else "failed",

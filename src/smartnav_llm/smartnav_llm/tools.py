@@ -12,6 +12,8 @@ LLM 只負責「理解客人要什麼」並提出請求；能不能做、怎麼�
 本節點不改地圖、不碰 /navigate：建圖、切圖、建地點是 HMI 的管理功能。
 """
 
+from typing import Union
+
 from langchain_core.tools import tool
 from std_msgs.msg import String
 
@@ -76,11 +78,14 @@ def make_tools(node, enable_realtime_info: bool) -> dict:
             return f"執行結果: 失敗, 詳細信息: {str(e)}"
 
     @tool
-    def query_exchange_rate_tool(currency: str, amount: float = 1.0) -> str:
+    def query_exchange_rate_tool(currency: str = "", amount: Union[float, str] = "") -> str:
         """查詢外幣對新台幣的即時參考匯率。currency 填幣別，例如「美金」「日幣」；
         amount 填客戶要換算的外幣金額，客戶沒說金額就不用填"""
         try:
-            return realtime_info.query_exchange_rate(currency, amount)
+            # ★ 2026-11-30：幣別以客人的原句為準。實車 llama3.1:8b 把「美金」填成「平亲」「王布」、金額填 ''，
+            #   舊的型別（amount: float）連工具都進不來。原句看不出幣別才用模型填的。
+            code = realtime_info.currency_in(getattr(node, "current_user_text", "") or "")
+            return realtime_info.query_exchange_rate(code or currency, amount)
         except Exception as e:
             return f"執行結果: 失敗, 詳細信息: 匯率查詢發生錯誤 {str(e)}"
 

@@ -13,6 +13,8 @@ from typing import Dict, Optional
 from std_srvs.srv import Trigger
 
 from ..system.procinfo import proc_cmdlines
+from .booth import BoothSettings, MODE_NO_DRIVE, MODE_NORMAL
+from .mic_sensitivity import LEVELS, MicSensitivity
 from .nav_camera import NavCameraPause
 from .cpu_share import CpuTimeSharing
 from .supervisor import LaunchSupervisor, remote_units
@@ -215,9 +217,32 @@ class SystemControlManager:
                 "asr_chain",
                 "llm",
             ],
+            "settings": "restore",       # 按過「示範模式」的話，把設定還原成按之前的內容（含解除不行駛）
             "note": "全部起完約 90 秒，請等狀態全綠再開始。導航已經在定位模式就不重開；"
             "在建圖模式的話會先停掉、用最新的地圖重開（還沒存的圖會丟掉——建圖請先按「完成存檔」）。"
             "全開時照樣可以註冊人臉、測語音；帶位時處理器分時會自動讓導航優先。",
+        },
+        # ★ 2026-11-30：12/2 攤位用。單元和「全部開啟」一樣（底盤要開：導航載入地圖才列得出地點，婉拒那句話是
+        #   nav_arbiter 回的），差別在 settings：先寫展場設定（不行駛、迎賓秒數、語音用平板），寫失敗就什麼都不開。
+        "booth": {
+            "label": "示範模式（不行駛）",
+            "why": "攤位用：開的功能和「全部開啟」一樣，但帶位一律不移動，請來賓看影片；迎賓與語音用展場設定",
+            "stop": ["nav"],
+            "keep_if_localization": ["nav"],
+            "start": [
+                "sensors",
+                "nav",
+                "camera:face",
+                "face",
+                "user_auth",
+                "bank_reception",
+                "asr_chain",
+                "llm",
+            ],
+            "settings": "booth",
+            "note": "全部起完約 90 秒。全綠後請登出：登入時平板不唸給來賓聽的話。"
+            "不要按建圖或換地圖：地點跟著地圖，換了就沒有貴賓室。"
+            "⚠ 只擋帶位：遙控、全域定位、教導路徑、自動探索仍會讓車輪轉。要恢復行駛就按「全部開啟」。",
         },
         # ★ 2026-11-03：又合回一個「建圖」—— explorer 現在一律待命，遙控／自動探索在建圖頁選、途中可切換，
         #   下面 9/24 拆開的理由（遙控模式根本沒有 explorer）已經不存在。
@@ -257,6 +282,13 @@ class SystemControlManager:
             "note": "本來就沒開的單元會直接跳過。要關機請用下方「電源」卡（關機前也會先做這一步）",
         },
     }
+    # ★ 2026-11-30：收音靈敏度（使用者：「可以在 HMI 新增一下語音閥值嗎？現在還是太靈敏」）。
+    #   放在快捷鈕是因為按鈕由後端清單畫出來，不用改前端；不開關任何單元，按了立刻生效、重開機也記得。
+    SCENARIOS.update({
+        f"mic_{level}": {"label": f"收音：{label}", "why": why, "stop": [], "start": [], "mic": level,
+                         "note": "立刻生效，不會開關任何功能。"}
+        for level, (label, why) in LEVELS.items()
+    })
 
 
     def __init__(self, node, jobs):
@@ -271,6 +303,22 @@ class SystemControlManager:
                                          self.SYSTEM_UNITS["camera"]["variant_detect"]["face"])
         # ★ 2026-11-24：處理器分時——帶位時導航優先、平常迎賓時語音優先（說明在 cpu_share.py）
         self.cpu_share = CpuTimeSharing(node, self._supervisor, list(self.SYSTEM_UNITS.keys()))
+        # ★ 2026-11-30：展場設定。node.voice 在這之後才建，所以用 lambda 晚一點再取
+        self.booth = BoothSettings(
+            get_voice=lambda: node.voice.get(),
+            set_voice=lambda output, input_: node.set_voice_modes(output=output, input_=input_))
+        self.mic = MicSensitivity(node)
+        # ★ 2026-11-30：一次全開時 8 個單元同時搶 CPU，導航要 193 秒才好、收音等不到設定。改成導航就緒才開後面的
+        self._nav_active_client = node.create_client(Trigger, "/lifecycle_manager_navigation_cc/is_active")
+        self._supervisor.after_start = {"nav": self._wait_nav_active}
+        # ★ 2026-11-30：畫面要看得出現在是示範還是一般模式（state._system_for_client、下面導航那一列）
+        node.create_timer(1.0, self._mode_tick)
+
+    def mode_text(self) -> str:
+        return MODE_NO_DRIVE if self.booth.no_drive() else MODE_NORMAL
+
+    def _mode_tick(self) -> None:
+        self._node.state.set_mode_text(self.mode_text())
 
     def _forget_camera_if(self, units) -> None:
         """操作者自己動到相機（單元開關或情境）→ 導航中暫停相機的「自動開回來」作廢，以人為準。"""
@@ -323,7 +371,13 @@ class SystemControlManager:
         self._forget_camera_if(list(spec["stop"]) + list(spec["start"]))
         steps = []
         ok_all = True
-        for unit, action, variant in self._plan_steps(spec):
+        try:
+            before, restart = self._scenario_settings(spec)
+            if before is not None:
+                before()
+        except Exception as exc:  # noqa: BLE001 — 設定沒寫成功就不能往下開
+            return False, [f"✗ 設定沒有寫成功，什麼都沒開：{exc}"]
+        for unit, action, variant in self._plan_steps(spec, restart):
             if action == "stop":
                 ok, msg = self._supervisor.run_unit_sync(unit, "stop")
                 steps.append(f"{'✓' if ok else '✗'} 停止 {unit}：{msg}")
@@ -341,10 +395,46 @@ class SystemControlManager:
         spec = self.SCENARIOS.get(key)
         if spec is None:
             return False, {"message": f"未知的情境：{key}"}
+        if spec.get("mic"):                      # 收音靈敏度：不碰單元，直接套用、直接回結果
+            text = self.mic.select(spec["mic"])
+            return True, {"message": text, "steps": [f"✓ {text}"]}
+        try:
+            before, restart = self._scenario_settings(spec)
+        except RuntimeError as exc:
+            return False, {"message": str(exc)}
         self._forget_camera_if(list(spec["stop"]) + list(spec["start"]))
-        return self._supervisor.request_scenario(key, self._plan_steps(spec))
+        steps = self._plan_steps(spec, restart)
+        if before is None:
+            return self._supervisor.request_scenario(key, steps)
+        return self._supervisor.request_scenario(key, steps, before=before)
 
-    def _plan_steps(self, spec: dict) -> list:
+    def _scenario_settings(self, spec: dict) -> tuple:
+        """這個情境開單元之前要先做的設定 → (要執行的函式或 None, 因此要重開的單元)。不准做就丟 RuntimeError
+
+        ★ 2026-11-30：示範模式寫展場設定、全部開啟還原。迎賓單元啟動時才讀秒數，內容有變又開著就要重開。
+        """
+        booth, kind = getattr(self, "booth", None), spec.get("settings")
+        if booth is None or not kind:
+            return None, ()
+        if kind == "booth":
+            if (self._node.state.snapshot().get("system") or {}).get("navigating"):
+                raise RuntimeError("正在帶位，車子還在動：請等這趟結束，或先按緊急停止，再按示範模式")
+            run, changed = booth.apply, booth.reception_changes_on_apply()
+        else:
+            if not booth.active():
+                return None, ()
+            run, changed = booth.restore, booth.reception_changes_on_restore()
+
+        def before():
+            try:
+                text = run()
+            except Exception as exc:
+                self._node.get_logger().error(f"✗ 情境設定沒有寫成功，什麼都不開：{type(exc).__name__}: {exc}")
+                raise
+            self._node.get_logger().info(f"🎪 {text}")
+        return before, (("bank_reception",) if changed else ())
+
+    def _plan_steps(self, spec: dict, restart: tuple = ()) -> list:
         """情境 → 實際要做的步驟 [(unit, "stop"|"start", variant)]，停止全部排在啟動前面。
 
         ★ 2026-10-22：本來就沒開的單元不下「停止」——對沒在跑的單元下停止會被記成「操作失敗」
@@ -364,6 +454,7 @@ class SystemControlManager:
         keep = {unit for unit in spec.get("keep_if_localization", ())
                 if unit in starting or self._nav_worth_keeping(unit, status.get(unit, {}))}
         stops = [unit for unit in spec["stop"] if unit in live and unit not in keep]
+        stops += [unit for unit in restart if unit in live and unit not in stops]   # 設定變了，開著的要重開才讀得到
         starts = []
         for item in spec["start"]:
             unit, _, variant = item.partition(":")
@@ -381,6 +472,26 @@ class SystemControlManager:
         detect = spec.get("variant_detect") or {}
         want = spec.get("variants", {}).get(variant, {}).get("label", variant) if variant in detect else ""
         return (st.get("mode") or "") == want
+
+    NAV_READY_MAX_SEC = 100.0
+
+    def _wait_nav_active(self) -> None:
+        """導航（Nav2 生命週期）全部 active 才回來；導航死掉或等太久就不等了，照樣往下開"""
+        log, t0 = self._node.get_logger(), time.monotonic()
+        while time.monotonic() - t0 < self.NAV_READY_MAX_SEC:
+            if self._supervisor.session_started_at("nav") is None:
+                log.warning("⏳ 導航沒有在跑，不等了，繼續開其他功能")
+                return
+            try:
+                if self._nav_active_client.service_is_ready():
+                    res = self._jobs.await_future(self._nav_active_client.call_async(Trigger.Request()), timeout=3.0)
+                    if res and res.success:
+                        log.info(f"⏳ 導航就緒（{time.monotonic() - t0:.0f} 秒），接著開其他功能")
+                        return
+            except Exception:  # noqa: BLE001 — 問不到就再等一下
+                pass
+            time.sleep(1.0)
+        log.warning(f"⏳ 等導航超過 {self.NAV_READY_MAX_SEC:.0f} 秒，先開其他功能")
 
     # 導航行程一出現就算 running，但 /get_nav_mode 要等 Nav2 起來才回得了（車上約 60 秒）；這段時間問不到模式是正常的
     NAV_SETTLE_SEC = 150.0
@@ -480,6 +591,9 @@ class SystemControlManager:
                         break
             blocked = self._check_requires(spec.get("requires"))
             hint = spec.get("start_hint", "")
+            label = spec["label"]
+            if key == "nav":
+                label = f"{label}【{self.mode_text()}】"
             if key == "camera" and not found and not is_remote and self.nav_camera.paused():
                 mode = "導航中自動暫停（到點後自動恢復）"
                 hint = "帶位途中把 CPU 讓給導航；導航結束約 3 秒後自動用人臉模式開回來。現在按啟動＝以你為準、不再自動開關"
@@ -502,7 +616,7 @@ class SystemControlManager:
             units.append(
                 {
                     "key": key,
-                    "label": spec["label"],
+                    "label": label,
                     "mode": mode,
                     "remote": "B" if is_remote else "",
                     "running": running,

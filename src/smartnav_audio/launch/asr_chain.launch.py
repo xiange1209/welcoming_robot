@@ -78,7 +78,11 @@ def _preflight(context):
             output="screen",
             parameters=[
                 {
-                    "num_threads": 2,
+                    # ★ 2026-11-30：2 → 1。全部功能開著（負載 50～80）時實測，處理 1 秒聲音要花的時間：
+                    #   1 條 0.73 秒、2 條 1.34 秒、3 條 1.95 秒、4 條 2.40 秒；CPU 0.64／1.65／2.62／3.29 核秒。
+                    #   多條執行緒每一小步都要互相等，搶不到核心的那條拖住全部 → 追不上、佇列滿、丟音訊。
+                    #   量法：maprun/verify_out/day_1130/tools/asr_rtf.py。
+                    "num_threads": 1,
                     "hotwords_file": hotwords_file,
                     "mute_during_tts": mute_during_tts,
                     "debug_wav_dir": debug_wav_dir,

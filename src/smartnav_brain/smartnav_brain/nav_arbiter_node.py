@@ -236,6 +236,14 @@ class NavArbiterNode(Node):
             goal_handle.abort()
             return denied
 
+        # ★ 2026-11-30 展場示範：權限照判（該婉拒的上面已經婉拒了），放行的也不送 /navigate。
+        #   回 DENIED 而不是 SUCCEEDED：語音與按鈕會照唸這句話；SUCCEEDED 會變成「櫃檯到了」「好的，請跟我來」。
+        #   也不發 AUTHORIZED，呼叫端才不會先說「請跟我來」。每次要求都重讀規則檔。
+        if access_policy.load_policy().get("no_drive"):
+            self.get_logger().info(f"🎪 示範模式：放行但不行駛 → {name}（來源 {goal.source}）")
+            goal_handle.abort()
+            return self._result(Req.Result.OUTCOME_DENIED, access_policy.NO_DRIVE_REPLY)
+
         if not self.navigate_client.wait_for_server(timeout_sec=3.0):
             goal_handle.abort()
             return self._result(Req.Result.OUTCOME_UNAVAILABLE, "導航系統未啟動，無法帶位")

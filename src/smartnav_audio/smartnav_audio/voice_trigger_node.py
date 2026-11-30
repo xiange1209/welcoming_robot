@@ -5,6 +5,7 @@
 監聽麥克風，在檢測到喚醒詞時發佈音訊
 """
 
+import json
 import math
 import threading
 import time
@@ -12,6 +13,7 @@ import sherpa_onnx
 import numpy as np
 from enum import Enum
 from collections import deque
+from pathlib import Path
 from typing import Optional
 
 import rclpy
@@ -24,6 +26,7 @@ from std_msgs.msg import Bool, Float32MultiArray, String
 from smartnav_msgs.msg import AudioData
 from smartnav_audio.voice_utils import AudioCodec, get_model_path, validate_audio_data
 from smartnav_audio.audio_recorder import AudioRecorder
+from smartnav_audio.near_voice import PRESETS, NearVoiceGate
 from smartnav_audio.presence_gate import PresenceGate
 from smartnav_audio.mic_array import (
     DEFAULT_COEFFS,
@@ -322,13 +325,26 @@ class VoiceTriggerNode(Node):
         self.create_subscription(Bool, self.NAV_ACTIVE_TOPIC, self._nav_active_cb, latched)
         self.add_on_set_parameters_callback(self._on_set_parameters)
 
+        # ★ 2026-11-30：近距離說話判斷（收音靈敏度，說明在 near_voice.py）。啟動時讀 HMI 存的檔（不靠話題，
+        #   一次全開時話題常常來不及），之後平板改了用 latched 話題即時換。
+        self._near = NearVoiceGate()
+        self._near_blocked = 0
+        self._near_last_log = 0.0
+        self._vad_base = float(self.get_parameter("vad_threshold").value)
+        self._vad_now = self._vad_base
+        self._apply_sensitivity(self._saved_setting("voice_sensitivity.json", "level", tuple(PRESETS), "normal"))
+        self.create_subscription(String, "voice_sensitivity", self._sensitivity_cb, latched)
+
         wait = float(self.get_parameter("input_mode_wait_sec").value)
         deadline = time.monotonic() + max(0.0, wait)
         while self._input_mode is None and time.monotonic() < deadline and rclpy.ok():
             rclpy.spin_once(self, timeout_sec=0.1)
-        mode = self._input_mode or "robot"
-        if self._input_mode is None:
-            self.get_logger().info(f"{wait:.0f} 秒內沒收到 voice_input_mode（HMI 沒在跑？），照舊用本機麥克風")
+        mode = self._input_mode
+        if mode is None:
+            # ★ 2026-11-30：等不到就用 HMI 存的設定，不要退回本機麥克風。一次全開時負載高，3 秒常常等不到
+            #   （11/30 實車：平板顯示正在收音，機器人卻一直聽自己的麥克風，平板的聲音全部丟掉）。
+            mode = self._saved_setting("voice_settings.json", "input", ("browser", "robot"), "robot")
+            self.get_logger().info(f"{wait:.0f} 秒內沒收到 voice_input_mode，先用存檔的設定：{mode}（之後收到會再套用）")
         # 啟動時的本機麥克風照舊「開不起來就讓節點失敗」（不能顯示 ASR 已啟動、實際上沒在收音）
         self._apply_input_mode(mode, fail_loud=True)
 
@@ -537,10 +553,72 @@ class VoiceTriggerNode(Node):
         if mode not in ("browser", "robot"):
             self.get_logger().warning(f"voice_input_mode 收到不認得的值：{msg.data!r}")
             return
-        first = self._input_mode is None
         self._input_mode = mode
-        if not first and self._active_mode is not None:
+        # ★ 2026-11-30：啟動完成之後才到的「第一則」也要套用。以前第一則一律只記下來，晚到就永遠沒有切換。
+        #   啟動中（_active_mode 還是 None）只記下來，由 __init__ 套用。
+        if self._active_mode is not None:
             self._apply_input_mode(mode, fail_loud=False)
+
+    def _saved_setting(self, filename: str, key: str, allowed: tuple, default: str) -> str:
+        """HMI 存在 ~/.smartnav 的設定；沒有檔、讀不懂、值不認得都回 default"""
+        try:
+            data = json.loads((Path.home() / ".smartnav" / filename).read_text(encoding="utf-8"))
+            value = data.get(key)
+        except (OSError, ValueError, AttributeError):
+            return default
+        return value if value in allowed else default
+
+    def _sensitivity_cb(self, msg: String) -> None:
+        self._apply_sensitivity(msg.data.strip())
+
+    def _apply_sensitivity(self, level: str) -> None:
+        """收音靈敏度：normal／noisy／very_noisy（near_voice.PRESETS）。即時生效，不用重開語音"""
+        preset = PRESETS.get(level)
+        if preset is None:
+            self.get_logger().warning(f"voice_sensitivity 收到不認得的值：{level!r}")
+            return
+        self._near = NearVoiceGate(margin_db=preset["margin_db"])
+        # 相機麥克風聲音小，門檻本來就低（0.25）：「一般」維持啟動時的值，另外兩段只會更嚴
+        want = self._vad_base if level == "normal" else max(self._vad_base, preset["vad_threshold"])
+        if want != self._vad_now and self.vad is not None:
+            vad = self._make_vad(want)
+            if vad is not None:
+                self.vad, self._vad_now = vad, want
+        self.get_logger().info(
+            f"收音靈敏度：{preset['label']}（"
+            + (f"要比背景大 {preset['margin_db']:.0f} dB" if preset["margin_db"] > 0 else "不看音量，內容由辨識節點判斷")
+            + f"、VAD 門檻 {self._vad_now:.2f}）")
+
+    def _make_vad(self, threshold: float):
+        try:
+            model_dir = get_model_path(
+                "vad", override=self.get_parameter("vad_model_dir").get_parameter_value().string_value,
+                logger=self.get_logger())
+            config = sherpa_onnx.VadModelConfig()
+            config.silero_vad.model = str(model_dir / "silero_vad.onnx")
+            config.silero_vad.threshold = threshold
+            config.sample_rate = self.sample_rate
+            config.num_threads = self.vad_num_threads
+            return sherpa_onnx.VadModel.create(config)
+        except Exception as e:  # noqa: BLE001 — 換不成就沿用原本的，不能讓收音停掉
+            self.get_logger().error(f"✗ 換 VAD 門檻失敗，沿用 {self._vad_now:.2f}：{e}")
+            return None
+
+    def _near_allows(self, audio: np.ndarray, speech: bool, in_command: bool) -> bool:
+        """VAD 有聲時，這一塊算不算近距離說話。擋下時累計，log 每 10 秒最多一行"""
+        near = getattr(self, "_near", None)
+        if near is None or not near.enabled:
+            return speech
+        ok = near.update(audio, in_command)
+        if speech and not ok and not in_command:
+            self._near_blocked += 1
+            now = time.monotonic()
+            if now - self._near_last_log >= 10.0:
+                self._near_last_log = now
+                self.get_logger().info(
+                    f"🔇 有人聲但不夠近（比背景大 {near.level - near.floor:.0f} dB，要 {near.margin_db:.0f}）：不收"
+                    f"（累計 {self._near_blocked * 0.032:.0f} 秒）")
+        return speech and ok
 
     def _cut_current_utterance(self) -> None:
         """正在收句時強制收尾（送 is_final），回到 IDLE"""
@@ -810,6 +888,9 @@ class VoiceTriggerNode(Node):
         # Idle 階段
         with self._lock:
             current_state = self._state
+
+        # ★ 2026-11-30：不夠近的人聲當成沒有聲音（收句中也是，旁人一直講這句才結束得了）
+        speech_detected = self._near_allows(audio, speech_detected, current_state == TriggerState.COMMAND)
 
         # ★ 2026-11-03：波形監看（便宜：一個 max、三個 float；沒人訂閱時 DDS 也不送出去）
         mon = getattr(self, "_mon_buf", None)

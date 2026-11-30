@@ -190,6 +190,36 @@ def is_stop_request(text: str) -> bool:
     return bool(_STOP.search(normalize(text)))
 
 
+# ★ 2026-11-30：迎賓詞問貴賓「需要為您帶位到貴賓室嗎」，客人自然只回「好／需要／麻煩你」。
+#   以前這句問話沒有人接：回答被當成一句沒頭沒尾的話交給模型（實車「好帶我去」等 22 秒、回「沒辦法帶您過去」）。
+#   只認迎賓詞這一種問法，而且整句只能是回答（不能夾其他內容），所以不會把別的話當成答應。
+_OFFER = re.compile(r"需要為您帶位到(.{1,10}?)嗎")
+_YES = re.compile(
+    r"^(好|要|行|可以|需要|是|對|嗯|恩|喔|哦|啊|阿|呀|的|吧|了|啦|那|就|請|麻煩|拜託|謝謝|感謝|你|妳|您|我|ok|okay|yes|"
+    r"沒問題|帶我|帶路|帶位|走|去|過去|一下|幫我)+$"
+)
+_YES_CORE = re.compile(r"(好|要|行|可以|需要|是|對|嗯|恩|ok|yes|沒問題|麻煩|拜託|帶我|帶路|帶位|走)")
+_NO = re.compile(r"^(我|先|那|喔|哦|嗯|好|謝謝|不好意思)*(不用|不要|不需要|不必|不了|先不|沒關係|不去|等一下|等等|晚點|待會|下次)")
+_HELLO = re.compile(r"([你妳您]好|早安|午安|晚安)")          # 「你好」每個字都在上面的表裡，要先排除
+REPLY_MAX_CHARS = 12
+
+
+def offered_place(said: str) -> Optional[str]:
+    """機器人這句話是不是在問「要不要帶您去某處」；是就回傳地點"""
+    m = _OFFER.search(said or "")
+    return m.group(1) if m else None
+
+
+def reply_to_offer(text: str) -> Optional[bool]:
+    """整句只是在回答要不要：True＝要、False＝不要；不是回答（有別的內容）回 None"""
+    s = _STRIP.sub("", text or "").lower()
+    if not s or len(s) > REPLY_MAX_CHARS or _HELLO.search(s):
+        return None
+    if _NO.search(s):
+        return False
+    return True if _YES.match(s) and _YES_CORE.search(s) else None
+
+
 def _bigrams(s: str) -> set:
     return {s[i:i + 2] for i in range(len(s) - 1)}
 
@@ -232,6 +262,7 @@ _ASK_HOURS = re.compile(
 )
 _NOT_BANK_HOURS = re.compile(r"(atm|提款機|停車|網銀|捷運|公車)")
 _ASK_FOOD = re.compile(r"(肚子餓|好餓|餓了|想吃|要吃|吃飯|吃東西|用餐|餐廳|食堂|便利商店|超商|咖啡廳|買飲料)")
+_ASK_WEATHER = re.compile(r"(天氣|氣溫|氣象|會不會下雨|有沒有下雨|會下雨|下雨嗎|幾度)")
 _FRAUD = re.compile(r"(詐騙|被騙|騙走|騙了我|騙我|可疑的?(電話|簡訊|訊息))")
 # 寫給模型看的指示被照唸（11/24：「請告知客戶行員即將前來」）
 _INSTRUCTION_LEAK = re.compile(
@@ -253,6 +284,10 @@ def asks_business_hours(text: str) -> bool:
 
 def asks_food(text: str) -> bool:
     return bool(_ASK_FOOD.search(normalize(text)))
+
+
+def asks_weather(text: str) -> bool:
+    return bool(_ASK_WEATHER.search(normalize(text)))
 
 
 def mentions_fraud(text: str) -> bool:

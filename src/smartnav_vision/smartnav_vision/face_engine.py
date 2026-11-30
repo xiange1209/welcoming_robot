@@ -7,11 +7,47 @@
 import os
 import numpy as np
 import insightface
+from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Optional, Any
 from dataclasses import dataclass
 
 from smartnav_vision.face_utils import get_default_logger
+
+
+@contextmanager
+def limited_session_threads(threads: int):
+    """在這個區塊裡，insightface 建立的 onnxruntime session 只用 threads 條執行緒（0＝不限制，照原本）。
+
+    ★ 2026-11-30：insightface 的 get_model() 不收 session_options（見 _init_model 的說明 2），所以這裡把它的
+      session 類別暫時換成會帶執行緒數的版本，離開時換回來。為什麼要限制：全部功能開著時實測（640×640 偵測）
+        預設（4 條擠 2 顆核心）  458 ms、CPU 910 ms        特徵 205 ms、CPU 435 ms
+        1 條                    472 ms、CPU 331 ms        特徵 231 ms、CPU 157 ms
+      速度一樣，CPU 只要三分之一 —— 多的那些全花在執行緒互相等待時的空轉。
+      量法：maprun/verify_out/day_1130/tools/face_cost.py。
+    """
+    from insightface.model_zoo import model_zoo
+
+    base = getattr(model_zoo, "PickableInferenceSession", None)
+    if threads <= 0 or base is None:
+        yield False
+        return
+    import onnxruntime
+
+    class LimitedSession(base):
+        def __init__(self, model_path, **kwargs):
+            if kwargs.get("sess_options") is None:
+                opt = onnxruntime.SessionOptions()
+                opt.intra_op_num_threads = int(threads)
+                opt.inter_op_num_threads = 1
+                kwargs["sess_options"] = opt
+            super().__init__(model_path, **kwargs)
+
+    model_zoo.PickableInferenceSession = LimitedSession
+    try:
+        yield True
+    finally:
+        model_zoo.PickableInferenceSession = base
 
 
 @dataclass
@@ -36,6 +72,7 @@ class FaceEngine:
         logger: Optional[Any] = None,
         det_size: int = 640,
         cpu_cores: int = 2,
+        ort_threads: int = 1,
     ):
         """初始化臉部引擎
 
@@ -47,6 +84,7 @@ class FaceEngine:
             logger: 日誌記錄器，若無則使用預設記錄器
             det_size: 偵測輸入邊長。★ 一定要明確給，見 _init_model 的說明
             cpu_cores: 最多用幾顆核心。0 = 不限制
+            ort_threads: 每個模型用幾條執行緒。0 = 照 onnxruntime 預設（見 limited_session_threads）
         """
         self.model_name = model_name
         self.det_thresh = det_thresh
@@ -54,6 +92,7 @@ class FaceEngine:
         self.ctx_id = ctx_id if enable_gpu else -1
         self.det_size = int(det_size)
         self.cpu_cores = int(cpu_cores)
+        self.ort_threads = int(ort_threads)
         self.logger = logger or get_default_logger(__name__)
 
         self.face_model: Optional[insightface.app.FaceAnalysis] = None
@@ -109,10 +148,13 @@ class FaceEngine:
 
             providers = self._get_providers()
 
-            self.face_model = insightface.app.FaceAnalysis(
-                name=self.model_name,
-                providers=providers,
-            )
+            with limited_session_threads(self.ort_threads) as limited:
+                self.face_model = insightface.app.FaceAnalysis(
+                    name=self.model_name,
+                    providers=providers,
+                )
+            if limited:
+                self.logger.info(f"  人臉模型各用 {self.ort_threads} 條執行緒（ort_threads:=0 改回預設）")
 
             # ★ 明確給 det_size，不要讓它走 [(128,128),(640,640)] 的串聯
             self.face_model.prepare(

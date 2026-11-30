@@ -52,6 +52,8 @@ class HmiState:
             "mem_used_pct": None,
             "cpu_load": None,  # 每分鐘平均負載
         }
+        # ★ 2026-11-30：目前是「示範模式（不行駛）」還是「一般模式（會行駛）」，見 _system_for_client
+        self.mode_text: str = ""
         self.map_meta: Optional[Dict[str, Any]] = None
         self.robot_pose: Optional[Dict[str, float]] = None
         # 要畫在地圖上的規劃路徑（見 set_nav_path）
@@ -163,6 +165,24 @@ class HmiState:
             self.system.update(kwargs)
             if changed:
                 self._bump()
+
+    def set_mode_text(self, text: str) -> None:
+        with self._lock:
+            if text == self.mode_text:
+                return
+            self.mode_text = text
+            self._bump()
+
+    def _system_for_client(self) -> Dict[str, Any]:
+        """推給前端的 system（持鎖時呼叫）。
+
+        ★ 2026-11-30 使用者：「HMI 應該要顯示展示模式還是一般模式」。前端沒有這個欄位、也不重建前端，
+          所以接在「模型 …」後面：它在迎賓頁（不登入也看得到）和系統開關頁都有，而且是推播、模式一變就跟著變。
+        """
+        out = dict(self.system)
+        if self.mode_text:
+            out["llm_model"] = f"{out.get('llm_model') or '— 未連線'}　｜　{self.mode_text}"
+        return out
 
     def set_map_meta(self, meta: Optional[Dict[str, Any]]) -> None:
         with self._lock:
@@ -280,7 +300,7 @@ class HmiState:
                 "messages_version": self._messages_version,
                 "partial_text": self.partial_text,
                 "llm_streaming": self.llm_streaming,
-                "system": dict(self.system),
+                "system": self._system_for_client(),
                 "map_meta": dict(self.map_meta) if self.map_meta else None,
                 "robot_pose": dict(self.robot_pose) if self.robot_pose else None,
                 "nav_path": dict(self.nav_path) if self.nav_path else None,

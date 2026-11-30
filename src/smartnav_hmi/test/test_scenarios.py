@@ -51,9 +51,11 @@ def plan(key="demo", **kw):
     return reqs[-1][1]
 
 
-def test_only_three_scenarios_in_button_order():
-    assert list(Mgr.SCENARIOS) == ["demo", "mapping", "all_off"]
-    assert [s["label"] for s in Mgr.SCENARIOS.values()] == ["全部開啟", "建圖", "全部關閉"]
+def test_scenarios_in_button_order():
+    # ★ 2026-11-30：多一顆「示範模式（不行駛）」，排在「全部開啟」後面；收音靈敏度三顆排在最後
+    assert list(Mgr.SCENARIOS) == ["demo", "booth", "mapping", "all_off", "mic_normal", "mic_noisy", "mic_very_noisy"]
+    assert [s["label"] for s in Mgr.SCENARIOS.values()] == [
+        "全部開啟", "示範模式（不行駛）", "建圖", "全部關閉", "收音：一般", "收音：吵雜", "收音：很吵"]
 
 
 def test_every_unit_key_exists():
@@ -133,7 +135,7 @@ def test_unknown_scenario_fails():
     assert m.scenario_apply("demo_eco")[0] is False
 
 
-@pytest.mark.parametrize("key", ["demo", "mapping", "all_off"])
+@pytest.mark.parametrize("key", ["demo", "booth", "mapping", "all_off", "mic_noisy"])
 def test_scenario_list_shapes(key):
     m, _calls, _ = make()
     m.SYSTEM_UNITS = Mgr.SYSTEM_UNITS

@@ -37,7 +37,7 @@ from smartnav_msgs.srv import ListGuideDestinations, ListWaypoints
 from smartnav_msgs.msg import AccessContext
 from smartnav_msgs.action import RequestNavigation
 from smartnav_llm.llm_utils import get_config_path
-from smartnav_llm import customer_prompt, nav_intent, tool_gate
+from smartnav_llm import customer_prompt, nav_intent, realtime_info, tool_gate
 from smartnav_llm.knowledge_base import KnowledgeBase, OllamaEmbedder
 from smartnav_llm.ollama_locator import OllamaLocator, candidate_url, pick_model
 from smartnav_llm.tools import make_tools
@@ -664,6 +664,8 @@ class LLMServiceNode(Node):
         if wrapped.status == GoalStatus.STATUS_SUCCEEDED and result.success:
             return f"執行結果: 成功, 詳細信息: {success_text or msg}"
         if outcome == RequestNavigation.Result.OUTCOME_DENIED:
+            if "展場先不移動" in msg:      # ★ 2026-11-30 示範模式（nav_arbiter 的 no_drive）：不是權限不足
+                return f"執行結果: 今天展場不移動（不可重試）, 詳細信息: 請只對客人說這一句：{msg}"
             return f"執行結果: 失敗（不可重試）, 詳細信息: 權限不足。請對客人說：{msg}"
         if outcome == RequestNavigation.Result.OUTCOME_CANCELED or wrapped.status == GoalStatus.STATUS_CANCELED:
             return f"執行結果: 取消（不可重試）, 詳細信息: {msg or '導航請求被系統或使用者取消'}"
@@ -1018,6 +1020,10 @@ class LLMServiceNode(Node):
 
     def _robot_speech_cb(self, msg: String) -> None:
         self._remember_robot_said(msg.data)
+        # ★ 2026-11-30：迎賓詞問了「需要為您帶位到○○嗎」，記下來等客人回答（見 _answer_to_offer）
+        place = nav_intent.offered_place(msg.data)
+        if place:
+            self._offer = (time.monotonic(), place)
 
     def _remember_robot_said(self, text: str) -> None:
         if text and text.strip():
@@ -1098,6 +1104,17 @@ class LLMServiceNode(Node):
             return f"本行的營業時間是{hours}" if hours else None
         if nav_intent.asks_food(user_input):
             return "這裡沒有用餐或購物的資訊，需要的話請洽詢櫃檯行員。"
+        # ★ 2026-11-30：沒有天氣來源，模型被問到會編（實車：「目前天氣晴朗」）
+        if nav_intent.asks_weather(user_input):
+            return "我這裡查不到天氣，請看手機的氣象資訊。"
+        # ★ 2026-11-30：現在幾點、今天幾號、某一種外幣的匯率（營業時間在上面已經先判斷過）
+        tools = getattr(self, "tools_map", {})
+        if tool_gate.DATETIME in tools:
+            reply = realtime_info.answer_now(user_input)
+            if reply:
+                return reply
+        if tool_gate.EXCHANGE in tools:
+            return realtime_info.answer_exchange(user_input)
         return None
 
     def _answer_directly(self, user_input: str, reply: str) -> None:
@@ -1107,6 +1124,24 @@ class LLMServiceNode(Node):
             self.memory.add_message(HumanMessage(content=user_input))
             self.memory.add_message(AIMessage(content=reply))
         self._publish_reply(reply)
+
+    # 迎賓詞問完之後多久內，「好／需要」算回答它（迎賓詞本身約唸 6 秒，唸完再留 30 多秒）
+    OFFER_SEC = 40.0
+    _offer = None
+
+    def _answer_to_offer(self, text: str):
+        """客人是不是在回答迎賓詞的「需要為您帶位到○○嗎」。是就回 (要不要, 地點) 並用掉這次問話；不是回 None"""
+        offer = self._offer
+        if offer is None:
+            return None
+        if time.monotonic() - offer[0] > self.OFFER_SEC:
+            self._offer = None
+            return None
+        yes = nav_intent.reply_to_offer(text)
+        if yes is None:
+            return None
+        self._offer = None
+        return yes, offer[1]
 
     SORRY_REPLY = "抱歉，我現在沒辦法回答，請稍後再試，或洽櫃檯行員。"
 
@@ -1318,6 +1353,15 @@ class LLMServiceNode(Node):
                 chat_history = self.memory.get_history_messages()
 
             self.stream_handler.start_turn()
+            offer = self._answer_to_offer(user_input)
+            if offer is not None:
+                yes, place = offer
+                self.get_logger().info(f"🙋 回答迎賓詞（{'要' if yes else '不要'}去{place}）：'{user_input}'")
+                if not yes:
+                    self._answer_directly(user_input, "好的，有需要再跟我說。")
+                    return
+                # 換成完整的一句，後面跟客人自己講「帶我去貴賓室」走同一條路（能不能去一樣由 nav_arbiter 決定）
+                user_input = self.current_user_text = f"帶我去{place}"
             # ★ 2026-10-21：明確的帶路要求交給程式（10/20「帶我去門口」×5，模型零次呼叫導航）
             # ★ 2026-11-25：移到檢索之前 —— 這兩條都不用知識庫檢索，主機斷線時也不必先等檢索失敗
             if self.direct_nav and self._try_direct_navigation(user_input):

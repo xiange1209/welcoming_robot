@@ -12,6 +12,7 @@
 """
 
 import logging
+import re
 import threading
 import time
 from datetime import datetime
@@ -272,3 +273,71 @@ def query_datetime() -> str:
         f"執行結果: 成功, 詳細信息: 現在是西元 {now.year} 年 {now.month} 月 {now.day} 日"
         f"(民國 {now.year - 1911} 年)，星期{weekday}，{now.hour:02d}:{now.minute:02d}"
     )
+
+
+# ── ★ 2026-11-30：匯率與日期時間由程式直接回答 ─────────────────────────────
+#   11/30 實車「今天美金匯率如何」兩次都失敗：llama3.1:8b 叫查匯率的工具時把「美金」填成「平亲」「王布」、金額填空字串。
+#   這兩類答案是查來的、沒有要模型發揮的地方，等模型又要 10～20 秒（這段時間別的問題會被略過）→ 看得懂就直接回。
+#   看不懂的（沒說幣別、一次問兩種、問明天星期幾…）照舊交給模型。
+_FX_ASK = re.compile(r"(匯率|多少|幾塊|兌換成|換成|換算|等於)")
+_FX_NOT = re.compile(r"(手續費|費用|限額|額度|最多|最少|證件|帶什麼)")
+_STRIP = re.compile(r"[\s，。？！、,.?!：:；;~～]")
+_ASK_TIME = re.compile(
+    r"((現在|目前|此刻)(是|的)?(幾點|時間)|^(請問)?(你知道)?(現在)?(是)?幾點(了|鐘|幾分)?(了)?(呢|啊|呀|嗎)?$|幾點幾分)"
+)
+_ASK_DATE = re.compile(
+    r"((今天|今日|現在)(是)?(幾月|幾號|日期|星期幾|禮拜幾|週幾|周幾)|"
+    r"^(請問)?(是)?(幾月幾號|星期幾|禮拜幾)(了)?(呢|啊|呀)?$)"
+)
+
+
+def currency_in(text: str) -> Optional[str]:
+    """句子裡唯一提到的外幣代碼；沒提到、或提到兩種以上回 None"""
+    s = _STRIP.sub("", text or "").lower()
+    codes = set()
+    for alias, code in sorted(_CURRENCY_ALIASES.items(), key=lambda kv: -len(kv[0])):
+        if len(alias) < 2 or code == "TWD":
+            continue
+        if alias.isascii():
+            found = re.search(rf"(?<![a-z]){alias}(?![a-z])", s) is not None
+        else:
+            found = alias in s
+        if found:
+            codes.add(code)
+            s = s.replace(alias, "＊")            # 長的先比對，「澳門幣」不會又被當成別的
+    return codes.pop() if len(codes) == 1 else None
+
+
+def answer_exchange(text: str) -> Optional[str]:
+    """明確在問某一種外幣的匯率 → 直接給一句話；不是這種問題回 None"""
+    s = _STRIP.sub("", text or "")
+    code = currency_in(s)
+    if code is None or not _FX_ASK.search(s) or _FX_NOT.search(s):
+        return None
+    rates = _load_usd_rates()
+    usd_twd, usd_target = (rates or {}).get("TWD"), (rates or {}).get(code)
+    if not usd_twd or not usd_target:
+        return "現在查不到匯率，請洽詢櫃檯的牌告匯率。"
+    value = usd_twd / usd_target
+    shown = f"{value:.2f}" if value >= 1 else f"{value:.4f}"
+    return f"目前 1 {_CURRENCY_NAMES.get(code, code)}約 {shown} 元新台幣。這是參考匯率，實際以櫃檯牌告為準。"
+
+
+def answer_now(text: str, now: Optional[datetime] = None) -> Optional[str]:
+    """在問現在幾點、今天幾號、今天星期幾 → 直接給一句話；不是這種問題回 None"""
+    s = _STRIP.sub("", text or "")
+    ask_time, ask_date = bool(_ASK_TIME.search(s)), bool(_ASK_DATE.search(s))
+    if not (ask_time or ask_date):
+        return None
+    now = now or datetime.now()
+    date = f"今天是 {now.year} 年 {now.month} 月 {now.day} 日，星期{_WEEKDAYS[now.weekday()]}"
+    if now.hour < 12:
+        part, hour = ("凌晨" if now.hour < 6 else "上午"), now.hour
+    elif now.hour == 12:
+        part, hour = "中午", 12
+    else:
+        part, hour = ("下午" if now.hour < 18 else "晚上"), now.hour - 12
+    clock = f"現在是{part} {hour} 點" + (f" {now.minute} 分" if now.minute else "整")
+    if ask_time and ask_date:
+        return f"{date}，{clock}。"
+    return (clock if ask_time else date) + "。"

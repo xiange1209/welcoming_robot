@@ -33,6 +33,9 @@ DEFAULT = {
     # ★ 2026-11-25：寬限只補「同一張臉暫時認不出」。鏡頭前沒有人（user_auth 發的「無人」）就結束寬限；
     #   false = 沒有人也繼續算（11/24 原本的行為）。
     "vip_grace_clear_on_absent": True,
+    # ★ 2026-11-30 展場：true＝放行也不送 /navigate，改回 NO_DRIVE_REPLY（按鈕、語音、語言模型、管理頁都一樣）。
+    #   婉拒的判斷與句子不變。平板「示範模式（不行駛）」會寫 true，「全部開啟」會還原（HMI 的 booth.py）。
+    "no_drive": False,
 }
 
 TIER_GUEST = "guest"
@@ -41,6 +44,7 @@ TIER_BLOCKED = "blocked"
 
 # ★ 對客人說的話一律中性：不說「黑名單」、不說「辨識」，也不說原因
 BLOCKED_REPLY = "不好意思，這項服務目前沒辦法提供；需要協助的話，行員馬上會過來為您服務。"
+NO_DRIVE_REPLY = "好的。今天在展場先不移動，帶位過程請看旁邊的影片。"
 POSE_DENIED_REPLY = "不好意思，這項服務目前沒辦法提供；需要協助的話，請洽櫃檯行員。"
 
 

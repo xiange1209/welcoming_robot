@@ -171,6 +171,10 @@ class FaceEmbeddingNode(Node):
                 description="人臉推論最多用幾顆核心（0 = 不限）。" "Pi 4 只有 4 顆，不限的話會搶走導航控制迴圈"
             ),
         )
+        # ★ 2026-11-30：一個模型一條執行緒，速度一樣、CPU 三分之一（實測數字見 face_engine.limited_session_threads）
+        self.declare_parameter(
+            "ort_threads", 1, ParameterDescriptor(description="每個人臉模型用幾條執行緒（0 = onnxruntime 預設）")
+        )
 
         # 讀取與驗證參數
         image_capture_topic = self.get_parameter("image_capture_topic").get_parameter_value().string_value
@@ -180,6 +184,7 @@ class FaceEmbeddingNode(Node):
         enable_gpu = self.get_parameter("enable_gpu").get_parameter_value().bool_value
         det_size = self.get_parameter("det_size").get_parameter_value().integer_value
         cpu_cores = self.get_parameter("cpu_cores").get_parameter_value().integer_value
+        ort_threads = int(self.get_parameter("ort_threads").value)
         self._interval_idle = float(self.get_parameter("process_interval_sec").get_parameter_value().double_value)
         self._interval_nav = float(
             self.get_parameter("process_interval_navigating_sec").get_parameter_value().double_value
@@ -238,6 +243,7 @@ class FaceEmbeddingNode(Node):
                 logger=self.get_logger(),
                 det_size=det_size,
                 cpu_cores=cpu_cores,
+                ort_threads=ort_threads,
             )
         except Exception as e:
             self.get_logger().error(f"臉部引擎初始化失敗: {e}")

@@ -24,6 +24,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String, Bool
 
 from smartnav_msgs.msg import AudioData
+from smartnav_audio import service_gate
 from smartnav_audio.voice_utils import AudioCodec, get_model_path, validate_audio_data
 
 
@@ -80,6 +81,11 @@ class SpeechRecognizerNode(Node):
         /user_text (std_msgs/String): 辨識到的完整文字
         /partial_text (std_msgs/String): 辨識過程中的部分文字
     """
+
+    # 收音靈敏度（service_gate.py），__init__ 會換成平板選過的
+    _gate_level = "normal"
+    _gate_drops = 0
+    _offer_until = 0.0      # 迎賓詞剛問過要不要帶位：這個時刻之前，「好／需要」這種短回答也放行
 
     def __init__(self):
         """初始化語音辨識節點"""
@@ -457,6 +463,24 @@ class SpeechRecognizerNode(Node):
         #   這種順序相依是隱形的，順手排掉。
         self.create_subscription(String, "speech_text", self._tts_cb, 10)
 
+        # ★ 2026-11-30：收音靈敏度（平板快捷鈕，HMI 的 mic_sensitivity.py 用 latched 話題廣播）。
+        #   先讀檔再訂閱：全開時 DDS 配對可能要好幾秒，這段時間也要照平板選過的做。
+        self._gate_level = service_gate.saved_level()
+        self._gate_drops = 0
+        self.create_subscription(
+            String,
+            "voice_sensitivity",
+            self._gate_cb,
+            QoSProfile(
+                depth=1,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                reliability=ReliabilityPolicy.RELIABLE,
+                history=HistoryPolicy.KEEP_LAST,
+            ),
+        )
+        if self._gate_level != "normal":
+            self._gate_announce()
+
         self.callback_group = ReentrantCallbackGroup()
 
         # QoS 設定
@@ -759,6 +783,21 @@ class SpeechRecognizerNode(Node):
         except (AttributeError, PermissionError, OSError) as exc:
             self.get_logger().warning(f"無法調整辨識行程優先級（{exc}）——CPU 吃緊時辨識可能趕不上即時")
 
+    def _is_offer_reply(self, text: str) -> bool:
+        """迎賓詞剛問過「需要為您帶位到○○嗎」，而這一句只是在回答要不要"""
+        return time.monotonic() < self._offer_until and service_gate.short_reply(text)
+
+    def _gate_announce(self) -> None:
+        label = service_gate.LEVEL_LABELS[self._gate_level]
+        what = "什麼都往後送" if self._gate_level == "normal" else "只理會跟服務有關的句子（喊停一律放行）"
+        self.get_logger().info(f"收音「{label}」：{what}")
+
+    def _gate_cb(self, msg: String) -> None:
+        level = msg.data.strip()
+        if level in service_gate.LEVEL_LABELS and level != self._gate_level:
+            self._gate_level = level
+            self._gate_announce()
+
     def _audio_callback(self, msg: AudioData) -> None:
         """音訊話題回呼函數
 
@@ -950,8 +989,26 @@ class SpeechRecognizerNode(Node):
                                 f"🔁 丟棄回音（機器人自己講的）: '{cleaned}'" f"（累計 {self._echo_drops} 次）"
                             )
                             cleaned = None
+                        # ★ 2026-11-30 展場：收音選「吵雜／很吵」時，跟服務無關的句子當作旁人聊天（service_gate.py）
+                        if (
+                            cleaned
+                            and not service_gate.allowed(cleaned, self._gate_level)
+                            and not self._is_offer_reply(cleaned)
+                        ):
+                            self._gate_drops += 1
+                            self.get_logger().info(
+                                f"🚧 收音「{service_gate.LEVEL_LABELS[self._gate_level]}」：跟服務無關，當作旁人聊天："
+                                f"'{cleaned}'（累計 {self._gate_drops} 句）"
+                            )
+                            cleaned = None
                         if cleaned:
                             self.user_text_pub.publish(String(data=cleaned))
+                            if self._is_offer_reply(cleaned):
+                                self._offer_until = 0.0     # 回答過一次就關掉，後面的「好」不再當成回答
+                        else:
+                            # ★ 2026-11-30：這句沒往後送（旁人聊天、太短、回音）→ 把畫面上的半截字清掉。
+                            #   以前只有送出時才會清，被擋掉的句子會一直停在對話框，看起來像卡住。
+                            self.partial_text_pub.publish(String(data=""))
                         # 重置上一次部分結果
                         self.last_partial_result = None
                     else:
@@ -1143,6 +1200,8 @@ class SpeechRecognizerNode(Node):
           平板沒連線時就靠這個估計 —— 但那種情況其實**根本沒出聲**，
           靜音是白靜的，所以估計值不要調大。
         """
+        if service_gate.is_offer(msg.data):
+            self._offer_until = time.monotonic() + service_gate.OFFER_SEC
         # ★ 不論有沒有硬靜音，都要記下「機器人講了什麼」給回音過濾用
         if self.echo_filter_sec > 0 and msg.data:
             now = time.monotonic()
@@ -1182,7 +1241,7 @@ class SpeechRecognizerNode(Node):
             return None
 
         # (1) 太短 = 雜訊。VAD 誤觸發時常常吐出一兩個字。
-        if len(raw) < self.min_text_length:
+        if len(raw) < self.min_text_length and not self._is_offer_reply(raw):
             self.get_logger().info(f"⊘ 丟棄（太短 {len(raw)} < {self.min_text_length}）: '{raw}'")
             return None
 
@@ -1282,7 +1341,7 @@ class SpeechRecognizerNode(Node):
                     self.get_logger().info(f"✎ 同音修正: '{wrong}' -> '{right}'")
 
         # 摺疊之後可能又變太短
-        if len(out) < self.min_text_length:
+        if len(out) < self.min_text_length and not self._is_offer_reply(out):
             self.get_logger().info(f"⊘ 丟棄（處理後太短）: '{raw}' -> '{out}'")
             return None
 
