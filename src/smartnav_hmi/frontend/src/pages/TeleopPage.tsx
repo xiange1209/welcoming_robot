@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { Joystick } from "../components/Joystick";
 import { MapCanvas } from "../components/MapCanvas";
 import { Badge, Button, Card, Empty, Field, Hint, Row } from "../components/ui";
 import { cx } from "../lib/cx";
-import { useStoreSelector, useStoreValue } from "../hooks/useStore";
+import { useStoreSelector } from "../hooks/useStore";
 import { useFetch } from "../hooks/useFetch";
 import { useVisibleInterval } from "../hooks/useVisibleInterval";
 import { api, del, post, run } from "../lib/api";
@@ -12,23 +13,7 @@ import * as teleop from "../lib/teleop";
 import { toast } from "../lib/toast";
 import type { ApiResult, MapEntry, MapStatus, TaughtPath } from "../lib/types";
 
-/* ── 方向鍵 ────────────────────────────────────────────────
-   九宮格排法對照 teleop_twist_keyboard 的 u/i/o j/k/l m/,/.：
-   四個角是「前進＋轉向」的複合鍵，這是阿克曼車真正能執行的動作。
-   純轉向的 ◀ ▶ 要搭配 ▲ 或 ▼ 一起按才有效（可以多指同時按）。 */
-const PAD: ({ label: string; lin: number; ang: number } | "stop")[] = [
-  { label: "◤", lin: 1, ang: 1 },
-  { label: "▲", lin: 1, ang: 0 },
-  { label: "◥", lin: 1, ang: -1 },
-  { label: "◀", lin: 0, ang: 1 },
-  "stop",
-  { label: "▶", lin: 0, ang: -1 },
-  { label: "◣", lin: -1, ang: 1 },
-  { label: "▼", lin: -1, ang: 0 },
-  { label: "◢", lin: -1, ang: -1 },
-];
-
-/** 鍵盤操作（筆電上比較好用）。四個角是複合動作，對應方向鍵無法表達的組合 */
+/** 鍵盤操作（筆電上比較好用）。可以同時按，例如 W＋A＝前進左轉 */
 const KEY_MAP: Record<string, [number, number]> = {
   arrowup: [1, 0],
   arrowdown: [-1, 0],
@@ -39,74 +24,6 @@ const KEY_MAP: Record<string, [number, number]> = {
   a: [0, 1],
   d: [0, -1],
 };
-
-function DirectionPad() {
-  const held = useStoreValue(teleop.heldKeysStore);
-
-  return (
-    <div
-      className="mx-auto grid max-w-[330px] grid-cols-3 gap-2.5 portrait:max-xl:w-full portrait:max-xl:max-w-[440px]"
-      style={{ touchAction: "none", userSelect: "none" }}
-    >
-      {PAD.map((cell, i) => {
-        if (cell === "stop") {
-          return (
-            <button
-              key="stop"
-              type="button"
-              className="pressable h-[68px] rounded-ios border border-red/40 bg-red/20 text-[24px] text-red portrait:max-xl:h-[84px]"
-              // 急停綁 pointerdown 而不是 click：click 要等 pointerup 才觸發，
-              // 而且在觸控裝置上還有延遲。急停不能等。
-              onPointerDown={(e) => {
-                e.preventDefault();
-                teleop.stop();
-              }}
-            >
-              ■
-            </button>
-          );
-        }
-
-        const key = `pad${i}`;
-        const on = [...held].some((k) => k.startsWith(`p${key}:`));
-
-        return (
-          <button
-            key={key}
-            type="button"
-            className={cx(
-              "pressable h-[68px] rounded-ios border text-[26px] transition-colors portrait:max-xl:h-[84px]",
-              on
-                ? "border-blue bg-blue text-on-blue"
-                : "border-[var(--color-outline-variant)] bg-[var(--color-surface)] text-label",
-            )}
-            // touch-action:none 是必要的——否則長按會被瀏覽器判成捲動或選取，
-            // 手指還按著卻不再送指令，車子就會被看門狗停掉。
-            style={{ touchAction: "none" }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              // 手指按著時把後續事件都導到這個按鈕，滑出邊界也不會漏掉 pointerup
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // 少數瀏覽器在多指同按時會丟例外，捕捉不到就照常送指令
-              }
-              teleop.press(`p${key}:${e.pointerId}`, cell.lin, cell.ang);
-            }}
-            // 只移除這一根手指，其他還按著的照常生效
-            onPointerUp={(e) => teleop.release(`p${key}:${e.pointerId}`)}
-            onPointerCancel={(e) => teleop.release(`p${key}:${e.pointerId}`)}
-            onLostPointerCapture={(e) =>
-              teleop.release(`p${key}:${e.pointerId}`)
-            }
-          >
-            {cell.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 function TeleopStatus() {
   const status = useStoreSelector(teleop.teleopStore, (t) => t.status);
@@ -161,7 +78,7 @@ function MappingStatus({ status }: { status: MapStatus | null }) {
         <div className="text-green">
           ● 建圖作業進行中：{status.mapping_job.label || ""}
           <div className={status.exploring ? "text-orange" : "text-label-2"}>
-            {status.exploring ? "⚠ 自動探索中——車子會自己跑" : "遙控中——用右邊的方向鍵開"}
+            {status.exploring ? "⚠ 自動探索中——車子會自己跑" : "遙控中——用遙控卡的搖桿開"}
           </div>
         </div>
       ) : status.last_failed_job ? (
@@ -221,7 +138,7 @@ export function TeleopPage({ active }: { active: boolean }) {
   );
   const { paths, error: pathsError } = pathState;
 
-  // 離開這一頁一定要停車：使用者可能按著方向鍵就切走了。
+  // 離開這一頁一定要停車：使用者可能按著搖桿就切走了。
   // App 是「切走即卸載」，所以這一條掛在卸載時。
   useEffect(() => () => teleop.stop(), []);
 
@@ -333,7 +250,7 @@ export function TeleopPage({ active }: { active: boolean }) {
   };
 
   return (
-    /* ★ 2026-10-22：直放時地圖 4：遙控 5——遙控卡的方向鍵＋速度＋車尾雷達開關要一眼看完，不能在卡片裡捲 */
+    /* ★ 2026-10-22：直放時地圖 4：遙控 5——遙控卡的搖桿＋速度＋車尾雷達開關要一眼看完，不能在卡片裡捲 */
     <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[1.4fr_1fr] portrait:max-xl:grid-rows-[minmax(0,4fr)_minmax(0,5fr)]">
       {/* ── 左：即時地圖 + 建圖 + 教導路徑 ───────────────── */}
       <Card title="即時地圖" className="overflow-y-auto" bodyClassName="gap-3">
@@ -470,7 +387,7 @@ export function TeleopPage({ active }: { active: boolean }) {
               </div>
               <Hint className="tnum mt-1">
                 已錄製 {Math.floor(recSeconds / 60)} 分 {recSeconds % 60}{" "}
-                秒　請用方向鍵把車開一遍
+                秒　請用搖桿把車開一遍
               </Hint>
               <Field
                 className="mt-2"
@@ -605,17 +522,20 @@ export function TeleopPage({ active }: { active: boolean }) {
       {/* ── 右：遙控 ───────────────────────────────────── */}
       <Card title="遙控" className="overflow-y-auto">
         <TeleopStatus />
-        <DirectionPad />
+        {/* 沒有另外的停車鍵：放開搖桿就停，緊急停止在上方列（每一頁都在） */}
+        <div className="flex touch-none justify-center select-none">
+          <Joystick />
+        </div>
 
         <Hint className="mt-2.5">
           這是<b className="text-label-2">阿克曼轉向</b>車，和汽車一樣
           <b className="text-label-2">無法原地旋轉</b>
-          ——只按 ◀ ▶ 車子不會動。請用四個角的複合鍵，或按住 ▲ 再加按 ◀
-          ▶。最小轉彎半徑 0.8 m（掉頭需要 1.6 m 寬）。
+          ——搖桿只往左右推車子不會動，要同時往前或往後。上下控制快慢，左右就是方向盤。最小轉彎半徑
+          0.8 m（掉頭需要 1.6 m 寬）。
         </Hint>
 
         <div className="mt-4 flex items-center gap-2">
-          <span className="w-12 flex-none text-[12px] text-label-3">速度</span>
+          <span className="w-12 flex-none text-[12px] text-label-3">最高速</span>
           <input
             type="range"
             min={20}
@@ -660,7 +580,7 @@ export function TeleopPage({ active }: { active: boolean }) {
         </Hint>
 
         <Hint className="mt-3">
-          放開按鈕即停。若連線中斷（走出 WiFi、鎖螢幕、切換 App），車子會在 0.6
+          放開搖桿即停。若連線中斷（走出 WiFi、鎖螢幕、切換 App），車子會在 0.6
           秒內自動停止。
         </Hint>
 

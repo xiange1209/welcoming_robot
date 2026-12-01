@@ -148,6 +148,41 @@
     transform: scale(0.96);
   }
 
+  /* 遙控搖桿。touch-action:none 是必要的——否則拖曳會被瀏覽器判成捲動，
+     手指還按著卻收到 pointercancel，車子就停了。 */
+  .joystick {
+    position: relative;
+    flex: none;
+    border-radius: 50%;
+    border: 1px solid var(--color-outline-variant);
+    background: var(--color-well);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .joystick-mark {
+    position: absolute;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--color-label-3);
+    pointer-events: none;
+  }
+  .joystick-knob {
+    position: absolute;
+    inset: 31%;
+    border-radius: 50%;
+    border: 1px solid var(--color-outline-variant);
+    background: var(--color-surface);
+    pointer-events: none;
+    /* 只有放開回中時有動畫；拖曳中要緊跟手指 */
+    transition: transform 0.18s var(--ease-ios);
+  }
+  .joystick[data-on="true"] .joystick-knob {
+    border-color: var(--color-blue);
+    background: var(--color-blue);
+    transition: none;
+  }
+
   .field {
     background: var(--color-surface);
     border: 1px solid var(--color-outline-variant);

@@ -217,9 +217,10 @@ function EmergencyStop() {
   const [done, setDone] = useState(false);
 
   const fire = useCallback(async () => {
-    if (busy) return;
-    // 先停本地遙控心跳，不要等網路來回
+    // 先停本地遙控心跳，不要等網路來回。
+    // 一定要在 busy 檢查之前：上一次急停的請求還沒回來時又推了搖桿，這一次也要停得下來。
     teleop.stop();
+    if (busy) return;
     setBusy(true);
     setDone(false);
 
@@ -256,10 +257,11 @@ function EmergencyStop() {
     <button
       type="button"
       title="立即停止所有動作（空白鍵）"
-      // 送出中擋住重複點擊，但不改變大小以免手指跟丟
+      // 送出中只變淡、不擋點擊（pointer-events-none 會讓這時的急停完全沒反應）；
+      // 重複的 /api/estop 由 fire 裡的 busy 擋。不改變大小以免手指跟丟
       className={cx(
         "tap pressable flex-none rounded-ios border border-red/50 bg-red/85 px-3.5 text-[13px] font-semibold text-on-red portrait:max-lg:min-h-[64px] portrait:max-lg:px-6 portrait:max-lg:text-[17px]",
-        busy && "pointer-events-none opacity-55",
+        busy && "opacity-55",
         done && "anim-ripple",
       )}
       onPointerDown={(e) => {
