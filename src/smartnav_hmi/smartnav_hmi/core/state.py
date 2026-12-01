@@ -56,8 +56,10 @@ class HmiState:
         self.mode_text: str = ""
         self.map_meta: Optional[Dict[str, Any]] = None
         self.robot_pose: Optional[Dict[str, float]] = None
-        # 要畫在地圖上的規劃路徑（見 set_nav_path）
-        self.nav_path: Optional[Dict[str, Any]] = None
+        # 要畫在地圖上的規劃路徑，依來源分開存（見 set_nav_path）
+        self.nav_paths: Dict[str, list] = {}
+        # 純追蹤這一刻實際在追的東西（見 set_local_track）
+        self.local_track: Optional[Dict[str, Any]] = None
         self.jobs: Dict[str, Dict[str, Any]] = {}
         # 人臉註冊進度。放在共用狀態而不是前端區域變數，這樣平板、筆電
         # 等所有連線中的裝置看到的採樣倒數與結果都是同一份。
@@ -204,19 +206,24 @@ class HmiState:
         ★ 空清單代表「清掉畫面上的路徑」（導航結束時）。
         """
         with self._lock:
-            new = {"source": source, "points": pts} if pts else None
-            old = self.nav_path
-            # 點數與來源都一樣時就不算變 —— 這個東西會 5 Hz 進來，
-            # 每次都 _bump() 會讓 WebSocket 一直推整包狀態。
-            same = (old is None and new is None) or (
-                old is not None
-                and new is not None
-                and old["source"] == new["source"]
-                and len(old["points"]) == len(new["points"])
-            )
-            self.nav_path = new
-            if not same:
-                self._bump()
+            # ★ 2026-12-01：兩個來源分開存。以前共用一格，後到的會蓋掉先到的。
+            # 內容完全一樣才不算變（重發同一條時不必推整包狀態）。以前只比點數，
+            # 而長路徑一律取樣成差不多的點數，換了路線會被當成沒變、不推播。
+            if self.nav_paths.get(source, []) == pts:
+                return
+            if pts:
+                self.nav_paths[source] = pts
+            else:
+                self.nav_paths.pop(source, None)
+            self._bump()
+
+    def set_local_track(self, track: Optional[Dict[str, Any]]) -> None:
+        """更新局部追蹤（path_teach_cc 的 local_track，約 5 Hz）；None＝清掉（★ 2026-12-01）"""
+        with self._lock:
+            if self.local_track == track:
+                return
+            self.local_track = track
+            self._bump()
 
     def set_robot_pose(self, pose: Optional[Dict[str, float]]) -> None:
         """更新機器人位姿
@@ -303,7 +310,8 @@ class HmiState:
                 "system": self._system_for_client(),
                 "map_meta": dict(self.map_meta) if self.map_meta else None,
                 "robot_pose": dict(self.robot_pose) if self.robot_pose else None,
-                "nav_path": dict(self.nav_path) if self.nav_path else None,
+                "nav_paths": [{"source": s, "points": p} for s, p in self.nav_paths.items()],
+                "local_track": dict(self.local_track) if self.local_track else None,
                 "jobs": [dict(j) for j in self.jobs.values()],
                 "registration": dict(self.registration) if self.registration else None,
             }

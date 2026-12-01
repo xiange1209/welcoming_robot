@@ -1136,6 +1136,18 @@ class PathTeachNode(Node):
                              history=HistoryPolicy.KEEP_LAST)
         self.path_pub = self.create_publisher(Path, "taught_path", latched)
 
+        # ★ 2026-12-01：局部追蹤狀態給 HMI 畫（前視點、含繞障／貼牆偏移的實際目標點、預測弧線）。
+        #   taught_path 只有整條路徑，車子繞障時藍線不動，畫面上看不出它正在往哪裡開。
+        #   JSON 字串（不另開 msg，免得 smartnav_msgs 重編牽動全部套件），欄位見 _publish_local_track。
+        #   純顯示用：不影響控制。沒有人訂閱時連算都不算；local_track_hz <= 0 完全關掉。
+        #   BEST_EFFORT：掉一筆下一筆就補上，不可以讓控制迴圈等網路。
+        self.declare_parameter("local_track_hz", 5.0)
+        self.declare_parameter("local_track_horizon_sec", 2.0)
+        self._local_track_t = 0.0
+        self.local_track_pub = self.create_publisher(
+            String, "local_track", QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
+                                              history=HistoryPolicy.KEEP_LAST))
+
         scan_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
                               history=HistoryPolicy.KEEP_LAST)
         # 錄製時的行進方向：直接看送給底盤的速度指令，不要用位置反推。
@@ -3023,6 +3035,69 @@ class PathTeachNode(Node):
             msg.poses.append(ps)
         self.path_pub.publish(msg)
 
+    def _clear_path_viz(self) -> None:
+        """重播結束：發空路徑與空的局部追蹤，HMI 收到就把畫面上的線清掉（★ 2026-12-01）。
+
+        taught_path 是 latched，不清的話晚開的平板會看到一條早就跑完的路線。
+        純顯示用，失敗（例如節點正在關閉）不可以蓋掉重播的結果。
+        """
+        try:
+            self._publish_path_viz([])
+            self.local_track_pub.publish(String(data=""))
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().debug(f"清除路徑顯示失敗：{e}")
+
+    @staticmethod
+    def _predict_arc(pose, lin: float, ang: float, horizon: float, n: int = 10) -> List[List[float]]:
+        """固定 (v, ω) 開 horizon 秒的後軸軌跡（map 座標，含起點），給 HMI 畫。"""
+        x, y, yaw = pose
+        arc = [[round(x, 3), round(y, 3)]]
+        for k in range(1, n + 1):
+            t = horizon * k / n
+            if abs(ang) < 1e-4:
+                px, py = x + lin * t * math.cos(yaw), y + lin * t * math.sin(yaw)
+            else:
+                r, th = lin / ang, yaw + ang * t
+                px, py = x + r * (math.sin(th) - math.sin(yaw)), y - r * (math.cos(th) - math.cos(yaw))
+            arc.append([round(px, 3), round(py, 3)])
+        return arc
+
+    def _publish_local_track(self, pose, target, offset: float, lin: float, ang: float, state: str) -> None:
+        """把這一拍純追蹤實際在追的東西送給 HMI（限頻 local_track_hz，見 local_track_pub 的說明）。
+
+        offset 的正負與 _pure_pursuit 相同：車體座標往左為正，前進、倒車都一樣。
+        ★ 整段包 try：顯示功能出任何錯都不可以中斷控制迴圈。
+        """
+        try:
+            now = time.monotonic()
+            # 20 Hz 迴圈每拍約 50 ms，這一行只擋得掉剛發完的那一拍；其餘拍只多讀一次參數就回去，
+            # 查訂閱數、算弧線、組 JSON 都在下面的限頻之後（約 5 Hz）
+            if now - self._local_track_t < 0.05:
+                return
+            hz = float(self.get_parameter("local_track_hz").value)
+            if hz <= 0.0 or now - self._local_track_t < 1.0 / hz - 0.01:
+                return
+            self._local_track_t = now
+            if self.local_track_pub.get_subscription_count() == 0:
+                return
+            horizon = max(0.2, min(10.0, float(self.get_parameter("local_track_horizon_sec").value)))
+            # 底盤死區會把慢速抬到 min_move_speed、ω 同比例放大（見 _lift_deadband），曲率不變。
+            # 這裡自己換算而不呼叫它：它會累計觸發次數並印 log。
+            if 0.0 < abs(lin) < self.min_move_speed:
+                k = self.min_move_speed / abs(lin)
+                lin, ang = lin * k, ang * k
+            yaw = pose[2]
+            self.local_track_pub.publish(String(data=json.dumps({
+                "lookahead": [round(target.x, 3), round(target.y, 3)],
+                "target": [round(target.x - offset * math.sin(yaw), 3),
+                           round(target.y + offset * math.cos(yaw), 3)],
+                "offset": round(offset, 3),
+                "arc": self._predict_arc(pose, lin, ang, horizon),
+                "state": state,
+            })))
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().debug(f"局部追蹤顯示失敗（不影響循跡）：{e}")
+
     # ==================================================================
     # 重播主迴圈
     # ==================================================================
@@ -3137,6 +3212,7 @@ class PathTeachNode(Node):
             #   直到下一次按錄製為止 —— 而那可能是好幾趟之後的事。
             if self.disable_mask_on_replay:
                 self._set_scan_mask(True)
+            self._clear_path_viz()     # 放最後：停車與復原遮罩優先
 
     def _follow_loop(self, goal_handle, pts, scale, result):
         idx = 0
@@ -4250,6 +4326,8 @@ class PathTeachNode(Node):
                        f"曲率{sat}(轉{turn_side}/上限{max_curv:.2f})")
                 self._send_feedback(goal_handle, idx, len(pts), xte, state, dbg)
             self._publish_cmd(lin, ang)
+            # 純顯示，放在速度指令送出**之後**：它再慢也不會延遲這一拍的指令
+            self._publish_local_track(pose, target, total_off, lin, ang, state)
 
             now = time.monotonic()
             if now - last_fb > 0.25:

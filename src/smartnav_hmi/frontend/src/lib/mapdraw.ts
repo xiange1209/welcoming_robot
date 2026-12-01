@@ -1,4 +1,4 @@
-import type { MapMeta, NavPath, RobotPose, Waypoint } from "./types";
+import type { LocalTrack, MapMeta, NavPath, RobotPose, Waypoint } from "./types";
 
 /* ══════════════════════════════════════════════════════════════
    地圖繪製。純 Canvas，完全不經過 React。
@@ -278,7 +278,8 @@ export interface SceneInput {
   image: HTMLImageElement | null;
   meta: MapMeta | null;
   pose: RobotPose | null;
-  navPath: NavPath | null;
+  navPaths: NavPath[];
+  localTrack: LocalTrack | null;
   waypoints: Waypoint[];
   picked: { x: number; y: number; yaw: number } | null;
   /** 小地圖不畫地點名稱與目標點，只要「地圖 + 車在哪」 */
@@ -292,7 +293,7 @@ const ROUTE_MARGIN_M = 1.2;
 const ROUTE_MIN_SPAN_M = 4.0;
 
 function routeFocus(input: SceneInput, meta: MapMeta): PixelBox | null {
-  const pts: [number, number][] = [...(input.navPath?.points ?? [])];
+  const pts: [number, number][] = input.navPaths.flatMap((p) => p.points ?? []);
   if (input.pose) pts.push([input.pose.x, input.pose.y]);
   if (pts.length === 0) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -307,6 +308,23 @@ function routeFocus(input: SceneInput, meta: MapMeta): PixelBox | null {
   const hw = Math.max((x1 - x0) / 2 + m, half);
   const hh = Math.max((y1 - y0) / 2 + m, half);
   return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+}
+
+/* 局部追蹤的顏色（洋紅）：跟綠（車身）、藍（純追蹤路徑）、橘（nav2 路徑）、黃（點選的目標）都分得開 */
+const LOCAL_COLOR = "#ff2d95";
+
+function tracePolyline(
+  ctx: CanvasRenderingContext2D,
+  t: Transform,
+  meta: MapMeta,
+  pts: [number, number][],
+): void {
+  ctx.beginPath();
+  pts.forEach(([wx, wy], i) => {
+    const c = worldToCanvas(t, meta, wx, wy);
+    if (i === 0) ctx.moveTo(c.x, c.y);
+    else ctx.lineTo(c.x, c.y);
+  });
 }
 
 /**
@@ -351,9 +369,13 @@ export function drawScene(
      兩個來源用不同顏色，因為它們代表完全不同的執行方式，而「現在到底
      走哪一條」是除錯時第一個要確認的事：
          taught（藍）= nav2 規劃 + 純追蹤執行  ← 主力
-         nav2 （橘）= nav2 規劃 + MPPI 執行    ← 備援 */
-  const path = input.navPath;
-  if (path?.points && path.points.length > 1) {
+         nav2 （橘）= nav2 規劃 + RPP 執行     ← 備援
+     兩條分開存，同時有就都畫；主力最後畫，才不會被備援蓋住。 */
+  const paths = input.navPaths
+    .filter((p) => (p.points?.length ?? 0) > 1)
+    .sort((p, q) => Number(p.source === "taught") - Number(q.source === "taught"));
+  for (const path of paths) {
+    const pts = path.points ?? [];
     const isTaught = path.source === "taught";
     ctx.save();
     // 先畫一條半透明粗線當底，再畫細實線——地圖是灰階的，
@@ -362,19 +384,14 @@ export function drawScene(
     ctx.lineCap = "round";
     ctx.strokeStyle = isTaught ? "rgba(10,132,255,0.35)" : "rgba(255,159,10,0.35)";
     ctx.lineWidth = 7;
-    ctx.beginPath();
-    path.points.forEach((p, i) => {
-      const c = worldToCanvas(t, meta, p[0], p[1]);
-      if (i === 0) ctx.moveTo(c.x, c.y);
-      else ctx.lineTo(c.x, c.y);
-    });
+    tracePolyline(ctx, t, meta, pts);
     ctx.stroke();
     ctx.strokeStyle = isTaught ? "#0a84ff" : "#ff9f0a";
     ctx.lineWidth = 2;
     ctx.stroke();
 
     // 終點畫一個小圈：路徑末端在轉折多的地方很難一眼看出是哪一頭
-    const last = path.points[path.points.length - 1];
+    const last = pts[pts.length - 1];
     const lc = worldToCanvas(t, meta, last[0], last[1]);
     ctx.fillStyle = isTaught ? "#0a84ff" : "#ff9f0a";
     ctx.beginPath();
@@ -396,17 +413,43 @@ export function drawScene(
     drawRobotCar(ctx, c.x, c.y, input.pose.yaw, t.scale / meta.resolution);
   }
 
+  /* ── 局部追蹤（洋紅）────────────────────────────────────
+     虛線弧＝照目前的速度與轉向接下來約 2 秒會走到哪；實心點＝純追蹤實際在追的點。
+     有橫向偏移（繞障、貼牆推開）時實心點會離開藍線，偏移量寫在角落的提示文字。
+     畫在車子之後，短弧線才不會被車身蓋住。 */
+  const lt = input.localTrack;
+  if (lt) {
+    ctx.save();
+    ctx.strokeStyle = LOCAL_COLOR;
+    ctx.fillStyle = LOCAL_COLOR;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    tracePolyline(ctx, t, meta, lt.arc);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const tc = worldToCanvas(t, meta, lt.target[0], lt.target[1]);
+    ctx.beginPath();
+    ctx.arc(tc.x, tc.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   const meters = (meta.width * meta.resolution).toFixed(1);
-  const pathHint =
-    path?.points && path.points.length > 1
-      ? `　路徑 ${path.points.length} 點（${path.source === "taught" ? "純追蹤" : "MPPI"}）`
+  const pathHint = paths
+    .map((p) => `　路徑 ${p.points?.length ?? 0} 點（${p.source === "taught" ? "純追蹤" : "RPP"}）`)
+    .join("");
+  const offHint =
+    lt && Math.abs(lt.offset) > 0.005
+      ? `\u3000偏移 ${lt.offset > 0 ? "左" : "右"} ${Math.round(Math.abs(lt.offset) * 100)} cm`
       : "";
   return (
     `${meta.width}×${meta.height} @ ${meta.resolution} m/px（約 ${meters} m 寬）　` +
     (input.pose
       ? `機器人 (${input.pose.x.toFixed(2)}, ${input.pose.y.toFixed(2)})`
       : "機器人位置未知") +
-    pathHint
+    pathHint +
+    offHint
   );
 }
 

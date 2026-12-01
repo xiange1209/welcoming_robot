@@ -104,9 +104,22 @@ export interface RobotPose {
 }
 
 export interface NavPath {
-  /** taught = 純追蹤（主力）；其餘為 nav2 + MPPI（備援） */
+  /** taught = 純追蹤（主力）；其餘為 nav2 + RPP（備援） */
   source?: "taught" | "nav2" | string;
   points?: [number, number][];
+}
+
+/** 純追蹤這一刻在追的東西（map 座標，公尺）。只有循跡中才有 */
+export interface LocalTrack {
+  /** 路徑上的前視點 */
+  lookahead: [number, number];
+  /** 加上繞障／貼牆偏移之後，實際在追的點 */
+  target: [number, number];
+  /** 橫向偏移（公尺，車體座標往左為正） */
+  offset: number;
+  /** 照目前速度與轉向，接下來約 2 秒的行進弧線 */
+  arc: [number, number][];
+  state?: string;
 }
 
 export type JobStatus =
@@ -151,7 +164,8 @@ export interface Snapshot {
   system?: SystemStats;
   map_meta?: MapMeta | null;
   robot_pose?: RobotPose | null;
-  nav_path?: NavPath | null;
+  nav_paths?: NavPath[];
+  local_track?: LocalTrack | null;
   jobs?: Job[];
   registration?: Registration | null;
 }

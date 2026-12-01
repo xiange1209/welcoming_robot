@@ -30,6 +30,7 @@
 """
 
 import asyncio
+import json
 from collections import deque
 import time
 import uvicorn
@@ -39,6 +40,7 @@ from fastapi import FastAPI
 from typing import Any, Dict, List
 
 import rclpy
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -326,6 +328,9 @@ class HmiServerNode(Node):
         self._last_http_at = 0.0  # 最後一次 HTTP 請求（monotonic）
         self._clients_seen = False  # 上一輪的判定，只在變化時記 log
         self._odom_sub = None  # 按需建立，見 _client_tick
+        self._local_track_sub = None  # 同上
+        self._local_track_at = 0.0  # 最後一筆局部追蹤的時刻（monotonic），逾時清畫面用
+        self._nav2_goal_active = False  # nav2 navigate_to_pose 是否正在跑，見 _nav2_status_cb
 
         # ── 訂閱 ──────────────────────────────────────────
         #   「有 MJPEG 串流在跑時才訂」
@@ -368,12 +373,17 @@ class HmiServerNode(Node):
 
         # ── 規劃路徑（使用者要求在 HMI 上看得到）──
         #   taught_path  path_teach_cc 發的：規劃完成與重播開始時（latched）
-        #   plan         nav2 planner_server 的全域路徑（走 MPPI 那條時才有）
-        # 兩條都畫，用 source 欄位區分顏色。latched 讓晚開的平板也拿得到。
+        #   plan         nav2 planner_server 的全域路徑（退回 nav2、由 RPP 循跡時才畫）
+        # 兩條分開存、都畫，用 source 欄位區分顏色。latched 讓晚開的平板也拿得到。
+        #   ★ 2026-12-01：path_teach 規劃時也會叫 planner_server（多候選擇優），每個候選都會出現在 /plan，
+        #     那些不是車子要走的路。所以只有 nav2 自己的 navigate_to_pose 在跑時才收 plan，跑完就清掉。
         self.create_subscription(
             RosPath, "taught_path", lambda m: self._nav_path_cb(m, "taught"), latched_qos, callback_group=cb
         )
-        self.create_subscription(RosPath, "plan", lambda m: self._nav_path_cb(m, "nav2"), 10, callback_group=cb)
+        self.create_subscription(RosPath, "plan", self._nav2_plan_cb, 10, callback_group=cb)
+        self.create_subscription(
+            GoalStatusArray, "navigate_to_pose/_action/status", self._nav2_status_cb, latched_qos, callback_group=cb
+        )
 
         # ── 發布 ──────────────────────────────────────────
         # 網頁打字送出的文字進 user_text，與語音辨識、人臉事件走同一條路進 LLM
@@ -644,6 +654,46 @@ class HmiServerNode(Node):
             pts = [pts[i] for i in idx]
         self.state.set_nav_path(source, pts)
 
+    def _nav2_plan_cb(self, msg) -> None:
+        if self._nav2_goal_active:
+            self._nav_path_cb(msg, "nav2")
+
+    def _nav2_status_cb(self, msg) -> None:
+        """nav2 navigate_to_pose 的目標狀態：沒有進行中的目標就把橘線清掉"""
+        running = (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING, GoalStatus.STATUS_CANCELING)
+        self._nav2_goal_active = any(s.status in running for s in msg.status_list)
+        if not self._nav2_goal_active:
+            self.state.set_nav_path("nav2", [])
+
+    # ── 局部追蹤（path_teach_cc 的 local_track，★ 2026-12-01）──────
+
+    # 這麼久沒有新資料就清掉：停車等待、脫困、對齊時純追蹤沒在跑，不能讓舊目標點留在畫面上
+    LOCAL_TRACK_TTL = 1.0
+
+    def _local_track_cb(self, msg) -> None:
+        track = None
+        if msg.data:
+            try:
+                track = json.loads(msg.data)
+            except ValueError:
+                return
+            if not isinstance(track, dict):
+                return
+        self._local_track_at = time.monotonic()
+        self.state.set_local_track(track)
+
+    def _acquire_local_track_sub(self) -> None:
+        if self._local_track_sub is None:
+            self._local_track_sub = self.create_subscription(
+                String, "local_track", self._local_track_cb, self._sensor_qos, callback_group=self._cb
+            )
+
+    def _release_local_track_sub(self) -> None:
+        if self._local_track_sub is not None:
+            self.destroy_subscription(self._local_track_sub)
+            self._local_track_sub = None
+            self.state.set_local_track(None)
+
     # ── 用戶端在場 → 高頻訂閱的開關 ───────────────────────
 
     def note_client(self) -> None:
@@ -684,8 +734,12 @@ class HmiServerNode(Node):
 
         if present:
             self._acquire_odom_sub()
+            self._acquire_local_track_sub()
         else:
             self._release_odom_sub()
+            self._release_local_track_sub()
+        if time.monotonic() - self._local_track_at > self.LOCAL_TRACK_TTL:
+            self.state.set_local_track(None)
 
         if self.clients_present() and self.video.wants_stream():
             self.video.acquire()
@@ -738,7 +792,6 @@ class HmiServerNode(Node):
         return self.llm_profile_payload()
 
     def _publish_llm_profile(self) -> None:
-        import json
         cur = self.llm_profile.current()
         self.llm_profile_pub.publish(String(data=json.dumps(cur, ensure_ascii=False)))
         self.state.set_system(llm_profile=cur["key"])
