@@ -22,8 +22,8 @@
 │   ├── smartnav_bringup/       分階段啟動
 │   ├── smartnav_sim/           筆電 WSL 的 Gazebo 模擬（不上車）
 │   └── frontier_exploration_ros2/  git 子模組（xiange1209/frontier_exploration_ros2，分支 smartnav-patches）
-├── maprun/                <-- 車上用的工具與腳本（day_test.sh、tools_10xx、verify…）
-├── scripts/  patches/  pack_car_code.py  pre_pack_gate.py  deploy_hmi.sh  cyclonedds.xml
+├── maprun/                <-- 車上的操作腳本（run_*_cc.sh、kill_*、env.sh…，說明在 maprun/README.md）
+├── scripts/  patches/  cyclonedds.xml
 ├── README.md              <-- 架構與「套件職責邊界」
 └── CLAUDE.md
 ```
@@ -51,8 +51,8 @@
   （HMI：`sudo systemctl restart smartnav-hmi`；其他單元：平板「系統開關」停止再啟動）。
 - 環境：`~/.bashrc` 已 source `/opt/ros/jazzy/setup.bash` 與 `~/welcoming_robot_ws/install/setup.bash`，
   `CYCLONEDDS_URI` 指向 repo 的 `cyclonedds.xml`。HMI 由 systemd 的 `smartnav-hmi.service` 開機自動啟動。
-- 工具路徑：工具在 `~/welcoming_robot_ws/src/smartnav_ws/maprun/`（測試主程式 `day_test.sh` 與它用的 `tools_1020/`），
-  程式位置一律由腳本自己的所在資料夾推算；**資料**照舊寫在 `~/maprun/verify_out`、`~/maprun/logs`（不進 git）。
+- 工具路徑：操作腳本在 `~/welcoming_robot_ws/src/smartnav_ws/maprun/`；**資料**寫在 `~/maprun/verify_out`、`~/maprun/logs`（不進 git）。
+  ★ 2026-12-05 結案：測試與分析工具（`day_test.sh`、`tools_*`、`verify/`）與實驗數據已移出 repo，要用從 git 歷史拿（`git checkout ad54895 -- <路徑>`）。
   HMI 的「一鍵驗證」已移除（2026-10-29）。
 - 執行期資料（`~/.smartnav`）**不進 git**；`~/.smartnav/secrets/`、人臉庫、`visit_log.db` 絕對不能 commit、印出或打包帶走
   （repo 是**公開**的）。

@@ -12,8 +12,8 @@
   git submodule sync
   git submodule update --init
   ```
-  `pack_car_code.py` 發現任何一個修補檔沒有 `[smartnav patch]` 標記會拒絕打包，車上的 `verify_0_preflight.sh` 也會檢查（修正11、11b、14）
-- 它是 C++，車上要重新 `colcon build` 才生效（打包時會把修補過的檔案時間設成打包當下，保證會重編）
+  確認方法：修補過的檔案裡都有 `[smartnav patch]` 標記，搜不到就是還停在上游原版
+- 它是 C++，車上要重新 `colcon build` 才生效
 - 要跟上游同步新版：到子模組裡依序 `git fetch upstream`、`git merge upstream/main`、`git push origin smartnav-patches`，
   再回主 repo 把 `src/frontier_exploration_ros2` commit 起來。★ 用 merge 不要用 rebase：rebase 會改寫 `10b06cf`／`343ac1c`，
   推回 fork 得 `--force`，之後舊的子模組指標就抓不到了

@@ -3,90 +3,53 @@
 ![ROS 2 Jazzy](https://img.shields.io/badge/ROS%202-Jazzy-blue)
 ![Ubuntu 24.04](https://img.shields.io/badge/Ubuntu-24.04-orange)
 ![Platform](https://img.shields.io/badge/Platform-Raspberry%20Pi%204B%208GB-red)
-![人臉門檻](https://img.shields.io/badge/人臉辨識門檻-0.70%20(實測定出)-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-大學部畢業專題。一台以銀行大廳為應用場域的迎賓機器人：**認得來賓、聽得懂口語、依身分帶位**。
+大學部實務專題。一台以銀行大廳為場景的迎賓機器人：**認得來賓、聽得懂口語、依身分帶位**。
+整套程式都在這個 repo，照下面的步驟可以在相同的硬體上重現，也可以只拿其中一部分（例如人臉、語音或語言模型的做法）來用。
 
-- **硬體**：Raspberry Pi 4B（8 GB）＋ WHEELTEC senior_akm 阿克曼底盤、LSLiDAR N10 光達、Orbbec Astra S 深度相機、平板
-- **運算分工**：人臉、語音、導航、網頁在機器人上；語言模型在**同一個區域網路的筆電**（Ollama），人臉影像與錄音不上傳雲端
-- **特色**
-  1. **語言模型答錯，機器人也不會越權帶位**——語言模型只能提出帶位要求，能不能走由 `nav_arbiter` 依身分判斷
-  2. **同樣的要求，依身分提供不同服務**——貴賓以姓名問候、可前往貴賓室；一般訪客婉拒；黑名單不帶位並通知行員
-  3. **人臉與語音不上傳雲端**——對外連線只有通知行員的一則文字（Telegram）與查匯率
+> 本專題已於 2026 年 12 月結案，這裡保留最後的版本供參考，之後不再更新。
 
-## 功能
+## 它能做什麼
 
-| 功能 | 做法 |
-|---|---|
-| 人臉辨識 | InsightFace（buffalo_sc）512 維向量，門檻 0.70；在 Pi 4 上約 1 秒處理一張 |
-| 語音辨識 | 平板收音 → Silero VAD → sherpa-onnx 串流 Zipformer（解碼器 fp32），支援熱詞 |
-| 對話 | llama3.1:8b（Ollama）＋ 銀行知識庫（RAG：BGE-M3、Chroma）＋ 工具呼叫；每輪只開放相關的工具 |
-| 帶位 | SLAM 建圖、AMCL 定位、Smac Hybrid A* 規劃、自行開發的路徑追蹤（Pure Pursuit）與路線重播 |
-| 身分權限 | `nav_arbiter` 是唯一的導航入口：語音、按鈕、語言模型的要求都要經過它 |
-| 通知行員 | 黑名單出現、來賓求助時送 Telegram 文字 |
-| 平板介面 | React ＋ FastAPI：迎賓頁、管理頁（註冊人臉、建圖、標地點、系統開關）、緊急停止（不經仲裁器） |
-| 處理器資源分配 | 帶位時導航優先、迎賓時恢復，由程式自動切換 |
+- **認人**：人臉辨識分出貴賓、一般訪客、黑名單；貴賓會被叫出名字問候
+- **對話**：用說的或在平板上打字詢問銀行業務。語言模型搭配銀行知識庫回答，需要時呼叫工具（帶位、查匯率、查時間、通知行員）
+- **帶位**：依身分決定能去哪裡——貴賓可以去貴賓室；一般訪客要去貴賓室會被婉拒；黑名單不帶位，並通知行員
+- **通知行員**：黑名單出現、來賓求助（例如說「我被詐騙了」）時，送 Telegram 訊息給行員
+- **平板介面**：迎賓頁（給來賓）、管理頁（註冊人臉、建圖、標地點、系統開關）、緊急停止
 
-## 測試結果
+設計上的三個重點：
 
-下列數字各自有測試條件，**不同條件的數字不能互相比較**；場地是實驗室模擬的銀行大廳，受測者是組員。
+1. **語言模型只能「提出」帶位要求，不能直接開車。** 所有帶位要求都交給 `nav_arbiter` 依身分判斷，模型答錯也不會越權帶位。
+2. **人臉與語音不上雲端。** 人臉、語音、導航都在機器人上處理；語言模型跑在同一個區域網路的筆電上（Ollama）。對外連線只有通知行員的文字訊息與查匯率。
+3. **硬體門檻低。** 樹莓派 4＋阿克曼底盤＋平板，機器人本體約新臺幣 5 萬元（不含跑語言模型的筆電）。
 
-| 項目 | 結果 | 條件 |
+## 硬體
+
+| 部件 | 型號 | 用途 |
 |---|---|---|
-| 人臉辨識 | 2 公尺內辨識率 93～100%，測試中未誤認為他人 | 門檻 0.70；註冊人數很少，不能外推到大量註冊者 |
-| 語音辨識 | 字錯率約 4% | 平板收音、安靜的實驗室、朗讀同一份文稿（同條件下相機麥克風約 76%） |
-| 語音模型 | 解碼器 int8 → fp32：字錯率 81% → 22% | 同一批合成語音，處理速度不變 |
-| 語言模型選擇 | llama3.1:8b：業務問答 8 題答對 7 題、需用工具 5 題都有呼叫、不需工具 3 題有 1 題誤呼叫 | 同一台 8 GB 顯示記憶體的筆電測 11 個模型 |
-| 知識庫 | 業務問答答對率 28% → 77% | 11 個模型平均 |
-| 自主帶位 | 11 次成功 10 次，終點誤差 0.1～0.3 m | 各項功能分開測、先移開低於光達的障礙物、由管理頁發出要求 |
-| 全部功能同時開 | 處理器分配調整並重建地圖後，語音帶位抵達貴賓室與櫃檯（終點誤差 0.21 m）；另一趟因導航節點當掉中止 | 當天連同調整前要求帶位 16 次、抵達 7 次；處理器仍接近滿載 |
-| 帶位權限 | 20 種話術要求前往貴賓室，全部被拒絕 | 一般訪客、黑名單各一輪；文字輸入、模擬身分、車不動 |
-| 緊急停止 | 行進中按下約 0.5 秒停住 | 平板急停 |
-| 資料本地處理 | 61 分鐘內機器人程式沒有對外連線 | 期間沒有觸發通報與查匯率 |
+| 主機 | Raspberry Pi 4 Model B（8 GB） | 人臉、語音、導航、平板網頁的伺服器 |
+| 底盤 | WHEELTEC senior_akm 阿克曼底盤（STM32 控制板） | 移動；輪速里程計與 IMU |
+| 光達 | LSLiDAR N10 | 建圖、定位、偵測障礙物 |
+| 相機 | Orbbec Astra S | 拍人臉 |
+| 平板 | iPad（有瀏覽器的平板都可以） | 顯示介面、收音、朗讀回答 |
+| 筆電 | 有 NVIDIA 顯示卡、8 GB 顯示記憶體（我們用 RTX 5060 Laptop） | 用 Ollama 跑語言模型 |
 
-## 已知限制
+不用另外裝喇叭和麥克風：收音和朗讀都由平板的瀏覽器負責。
 
-- 全部功能同時開啟時處理器仍接近滿載（單板 4 核心）。
-- 平面光達看不到低於它高度的障礙物（例如椅腳）；場地要先移開。
-- 阿克曼底盤不能原地旋轉，通道需要約 1.2 公尺；實測最小迴轉半徑 0.75～1.18 公尺，會隨左右方向與校正改變。
-- 多人環境會收到旁人的聲音；貴賓偶爾沒被辨識到，暫時視為一般訪客。
-- 語言模型仍可能**說錯**（管得住行動，管不住說話）；沒有活體偵測，不能當門禁。
-- `1ef997a` 的修正（貴賓寬限、錯誤訊息、換主機、黑名單通知…）**通過單元測試，尚未上車**。
-
-逐日的開發記錄、實驗數據與踩過的坑 → [HISTORY.md](HISTORY.md)。
-
-> **`master` 是唯一的開發主線**。車上要跑還需要 **`wheeltec` 分支**（17 個 WHEELTEC 廠商驅動），兩個分支歷史各自獨立，**不合併**。
-
----
-
-## 目錄
-
-repo 根目錄**就是** ROS 2 workspace（在這裡 `colcon build`）。
+## 系統架構
 
 ```
-.
-├── src/
-│   ├── smartnav_msgs/           介面定義（msg / srv / action）
-│   ├── smartnav_vision/         人臉向量擷取（InsightFace 512D）
-│   ├── smartnav_brain/          業務決策中樞：身份驗證、使用者管理、迎賓劇本與通報、導航仲裁（nav_arbiter）
-│   ├── smartnav_audio/          喚醒詞、ASR（sherpa-onnx）、雙麥克風降噪
-│   ├── smartnav_llm/            迎賓對話 Agent（LangChain + Ollama）：只理解與回話，動作一律向 brain 請求
-│   ├── smartnav_navigation_cc/  ★ 導航重寫版：SLAM、AMCL、教導-重現路徑、自動探索
-│   ├── smartnav_hmi/            平板網頁介面（React 前端＋FastAPI）＋ 瀏覽器 TTS 出聲
-│   ├── smartnav_bringup/        demo.launch.py（311 行，五階段延遲啟動）＋ systemd
-│   ├── smartnav_sim/            （開發中）筆電 WSL 的 Gazebo 建圖模擬，不上車
-│   └── frontier_exploration_ros2/  ★ git 子模組（上游 frontier 探索的 fork，含我們的修補）
-├── maprun/                      操作腳本（Pi 上位於 ~/maprun）
-├── cyclonedds.xml               DDS 設定（env.sh 先找 ~/，再找 repo 根目錄）
-├── pack_car_code.py             打包上車（實機更新的正式途徑）
-├── .smartnav/                   地圖、地點、教導路徑資料
-└── *.md                         交接與分析文件（見下）
+[Raspberry Pi 4，在機器人上]
+  相機     ──→ smartnav_vision（人臉向量）
+  平板收音 ──→ smartnav_audio（切句、語音辨識）
+  smartnav_llm（對話、工具呼叫、知識庫檢索） ── HTTP ──→ [筆電，同一個區域網路] Ollama：llama3.1:8b（對話）、bge-m3（知識庫向量）
+  smartnav_brain（身分、權限、迎賓流程、通知行員）
+  smartnav_navigation_cc（建圖、定位、規劃、追蹤）
+  smartnav_hmi（平板網頁，port 8080） ←── 平板的瀏覽器
 ```
 
-## 套件職責邊界
-
-原則：**決策只在 `smartnav_brain`，其餘套件只「感測／表達／執行」，不各自做業務判斷。**
+原則：**決策只在 `smartnav_brain`，其餘套件只負責「感測／表達／執行」，不各自做業務判斷。**
 
 ```
  smartnav_audio ──user_text──▶ smartnav_llm ──RequestNavigation──▶ ┐
@@ -101,155 +64,174 @@ repo 根目錄**就是** ROS 2 workspace（在這裡 `colcon build`）。
 
 | 套件 | 負責 | 明確不負責 |
 |---|---|---|
-| `smartnav_msgs` | 全系統的介面定義；時限等跨套件常數的單一來源（`RequestNavigation.action`） | 任何邏輯 |
+| `smartnav_msgs` | 全系統的介面定義（msg／srv／action） | 任何邏輯 |
 | `smartnav_vision` | 人臉偵測與向量擷取 | 判斷這張臉是誰、該怎麼對待 |
-| `smartnav_audio` | 喚醒、語音辨識、語音合成與播放 | 理解語意 |
-| `smartnav_llm` | 把客人的話變成回話與工具呼叫（帶位、通報、查匯率與時間）；FAQ 與提示詞 | 能不能帶位（問 `nav_arbiter`）、改地圖、直接呼叫 `/navigate` |
-| `smartnav_brain` | **唯一的業務決策點**：身分辨識與使用者資料（`user_auth`）、迎賓劇本與通報（`bank_reception`）、導航仲裁與權限規則（`nav_arbiter`、`access_policy.py`） | 感測、推論模型、路徑規劃 |
+| `smartnav_audio` | 收音、切句、語音辨識 | 理解語意 |
+| `smartnav_llm` | 把來賓的話變成回話與工具呼叫；知識庫與提示詞 | 能不能帶位（問 `nav_arbiter`）、直接呼叫 `/navigate` |
+| `smartnav_brain` | **唯一的業務決策點**：身分與使用者資料（`user_auth`）、迎賓流程與通知（`bank_reception`）、導航仲裁與權限規則（`nav_arbiter`、`access_policy.py`） | 感測、推論模型、路徑規劃 |
 | `smartnav_navigation_cc` | 建圖、定位、路徑規劃與追蹤、教導-重現、自動探索；提供 `/navigate` | 誰可以去哪裡（只執行 `nav_arbiter` 放行的目標） |
-| `smartnav_hmi` | 平板網頁、遙控、管理者的地圖／使用者管理、系統控制面板、緊急停止 | 客人身分的權限判斷；迎賓頁與管理者導航都經 `nav_arbiter` |
-| `smartnav_bringup` | 分階段啟動整套系統 | 任何執行期邏輯 |
+| `smartnav_hmi` | 平板網頁、遙控、地圖與使用者管理、系統開關、緊急停止 | 來賓的權限判斷 |
+| `smartnav_bringup` | 分階段啟動整套系統的 launch 與 systemd 設定 | 任何執行期邏輯 |
 | `smartnav_sim` | 筆電 WSL 的 Gazebo 模擬（不上車） | — |
 
-導航的唯一入口是 `request_navigation`（`RequestNavigation.action`），來源分 `LLM`／`GUEST_UI`／`OPERATOR`；
-只有 `nav_arbiter` 會呼叫 `/navigate`。**緊急停止不依賴 `nav_arbiter`**：HMI 直接對 `/navigate` 與 nav2 送「取消全部」。
-`nav_arbiter` 沒起來時，客人端的帶位一律失敗（預設拒絕），不會退回直接導航。
+導航的唯一入口是 `RequestNavigation`（來源分語言模型、迎賓頁、管理者三種），只有 `nav_arbiter` 會呼叫 `/navigate`；
+`nav_arbiter` 沒在跑時帶位一律被拒絕。**緊急停止不經過 `nav_arbiter`**：平板直接對導航送「取消全部」。
 
-## 核心設計：教導-重現路徑（Teach & Repeat）
+## 各功能的做法
 
-阿克曼車不能原地旋轉，最小迴轉半徑 0.750 m，而測試走廊淨寬僅 0.99 m。
-MPPI 控制器的預測視野只有 `30 × 0.1 × 0.25 = 0.75 m`，
-而完成 90° 轉彎需要 `(π/2) × 0.80 = 1.26 m`——**看得到的距離只有所需的 60%**，
-評分時分不出好壞，規劃不出可行軌跡。
+| 功能 | 做法 |
+|---|---|
+| 人臉辨識 | InsightFace（`buffalo_sc`）擷取 512 維向量，與註冊資料比對，相似度門檻 0.70 |
+| 語音辨識 | 平板收音 → Silero VAD 切句 → sherpa-onnx 串流 Zipformer（中英雙語），可設熱詞 |
+| 對話 | llama3.1:8b（Ollama）＋銀行知識庫檢索（BGE-M3 向量、Chroma）＋工具呼叫；每輪只開放跟問題有關的工具。幾點、匯率、營業時間這類問題由程式直接回答，不交給模型猜 |
+| 帶位 | slam_toolbox 建圖、AMCL 定位、Nav2 Smac Hybrid A* 規劃、自己寫的路徑追蹤（Pure Pursuit）與路線重播；遇到地圖上沒有的障礙會先請人讓路，再重新規劃 |
+| 身分權限 | `nav_arbiter` 依規則檔 `~/.smartnav/access_policy.json` 判斷 |
+| 平板介面 | React 前端＋FastAPI 後端 |
+| 處理器分配 | 帶位時導航優先、迎賓時恢復，由程式自動切換 |
 
-解法不是把控制器調得更聰明，而是**換方法**：錄下人開過的位姿序列，
-重播時用純追蹤跟隨。
+## 安裝
+
+repo 根目錄就是 ROS 2 workspace（在這裡 `colcon build`）。另外有一個 **`wheeltec` 分支**放 17 個 WHEELTEC 廠商驅動（底盤、光達、相機），兩個分支的歷史各自獨立、不合併。
+
+### 1. 筆電：語言模型
+
+安裝 [Ollama](https://ollama.com) 之後：
 
 ```bash
-# 錄製（★ 服務在根命名空間，不是 /path_teach_cc/...）
-ros2 service call /record_path smartnav_msgs/srv/RecordPath \
-  "{action: 0}"                                     # 0=START，開始遙控車子
-ros2 service call /record_path smartnav_msgs/srv/RecordPath \
-  "{action: 1, name: '大廳到貴賓室'}"                # 1=STOP，存檔（name 在這裡才生效）
-
-# 重播
-ros2 action send_goal /follow_taught_path smartnav_msgs/action/FollowTaughtPath \
-  "{path_id: 'path_xxxx', reverse: false, speed_scale: 1.0}"
-#   speed_scale 是倍率不是絕對速度；實際速度由節點參數 follow_speed 決定（預設 0.15 m/s）
+ollama pull llama3.1:8b
+ollama pull bge-m3
 ```
 
-**搜尋 vs 示範**：MPPI 是「讓機器在所有可能軌跡裡搜出一條」，
-教導-重現是「人走一次給它看」。當環境約束緊到讓可行解幾乎不存在時，
-搜尋的成本會爆炸，而示範的成本不變。
+讓 Ollama 接受區域網路的連線：設定環境變數 `OLLAMA_HOST=0.0.0.0` 後重開 Ollama，防火牆放行 TCP 11434。
+機器人會依序試 `src/smartnav_llm/smartnav_llm/llm_service_node.py` 裡 `ollama_candidates` 列的位址，把它改成你筆電的 IP 或電腦名稱。
 
-## 部署到 Pi
+### 2. Raspberry Pi：系統與相依套件
 
-**現在的車（2026-10-28 起）**：車上是兩個 git clone（`~/welcoming_robot_ws/src/smartnav_ws`＝master、`src/wheeltec_ws`＝wheeltec）＋複製式安裝，
-更新＝在 clone 裡 `git pull` → `cd ~/welcoming_robot_ws && colcon build --packages-select <改過的套件>` → `sudo systemctl restart smartnav-hmi`
-（前端改過要先在筆電 `npm run build`，再把 `dist/` 帶到車上）。細節見 [CLAUDE.md](CLAUDE.md) §2。
-處理器分時要裝 `src/smartnav_bringup/systemd/smartnav-hmi.service.d/20-asr-priority.conf`（安裝方式在同資料夾的 README）。
+Ubuntu 24.04（64 位元）＋ ROS 2 Jazzy。Python 套件裝在系統的 Python（ROS 節點用的就是它，**不要用 venv**；Ubuntu 24.04 要加 `--break-system-packages`）：
 
-**沒有網路、要整包帶過去時：用打包更新**（在筆電跑 `python pack_car_code.py`，它會印出完整的 Pi 端步驟）。
-打包只帶我們自己的程式，不含廠商驅動；車上現有的廠商驅動解壓時不會被動到。
+```bash
+sudo apt install -y libuvc-dev libgoogle-glog-dev python3-opencv   # 前兩個是 Astra 相機驅動要的，rosdep 裝不到
+pip install --break-system-packages insightface onnxruntime sherpa-onnx soxr sounddevice \
+    opencc-python-reimplemented fastapi uvicorn httpx python-dotenv cryptography
+pip install --break-system-packages -r src/smartnav_llm/requirements.txt   # clone 完再跑（langchain、chromadb…）
+```
 
-**全新的 Pi（或換新 SD 卡）：clone 兩份、建兩個 workspace。**廠商驅動（`wheeltec` 分支）自成一個
-底層 workspace，我們的疊在它上面——這是 ROS 的標準 underlay／overlay 做法，repo 裡也就不會出現巢狀的
-`*_ws/`（本 repo 的 `CLAUDE.md` 明文禁止）。
+### 3. 建置
+
+廠商驅動自成一個底層 workspace，我們的程式疊在它上面（ROS 標準的 underlay／overlay）：
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-# 0. astra 相機驅動要的系統套件（rosdep 蓋不到）
-sudo apt install -y libuvc-dev libgoogle-glog-dev
 
 # 1. 底層：廠商驅動（wheeltec 分支），先建
 git clone -b wheeltec --single-branch https://github.com/xiange1209/welcoming_robot.git ~/wheeltec_ws
 cd ~/wheeltec_ws
 rosdep install --from-paths src --ignore-src -r -y
-colcon build                                    # 廠商的 C++ 驅動，第一次要一段時間
-source install/setup.bash                       # ★ 先 source 底層再建主線，主線才疊得上去
+colcon build
+source install/setup.bash                        # 先 source 底層，主線才疊得上去
 
-# 2. 主線。★ --recurse-submodules：frontier 探索是子模組，漏掉它 src/frontier_exploration_ros2 是空的
+# 2. 主線。--recurse-submodules：自動探索是子模組，漏掉的話 src/frontier_exploration_ros2 是空的
 git clone --recurse-submodules https://github.com/xiange1209/welcoming_robot.git ~/welcoming_robot_ws
 cd ~/welcoming_robot_ws
-ln -s ~/welcoming_robot_ws/maprun ~/maprun      # 所有腳本都寫死 ~/maprun
-# 平板網頁的前端要先建置（dist/ 不進 git，沒建 = 平板白畫面）。
-# Pi 上沒有 Node.js 的話，在筆電建好再 scp 整個 dist/ 過來
+ln -s ~/welcoming_robot_ws/maprun ~/maprun       # 操作腳本都寫死 ~/maprun
+cp cyclonedds.xml ~/                             # maprun/env.sh 指向 ~/cyclonedds.xml
+bash scripts/download_audio_models.sh            # 語音相關的模型（辨識、切句、合成）
+# 平板網頁的前端要先建置（dist/ 不進 git，沒建＝平板白畫面）；Pi 上沒有 Node.js 就在筆電建好再複製 dist/ 過來
 (cd src/smartnav_hmi/frontend && npm ci && npm run build)
 rosdep install --from-paths src --ignore-src -r -y
-colcon build --symlink-install                  # ★ 一律從 workspace 頂層建置
-source install/setup.bash                       # 之後用 maprun/env.sh；主線的 setup.bash 會自動帶上 ~/wheeltec_ws
+colcon build --symlink-install
+source install/setup.bash
 ```
 
-17 個廠商套件裡我們直接用到的是底盤 `turn_on_wheeltec_robot`、光達 `lslidar_driver`、相機 `astra_camera`
-（連同它們依賴的 `serial`、`wheeltec_robot_msg`、`wheeltec_robot_urdf`、`lslidar_msgs`、`astra_camera_msgs`），
-其餘照車上現況一起建，不影響執行。
+人臉模型（`buffalo_sc`）在第一次啟動人臉辨識時由 InsightFace 自動下載。
+處理器分時要另外裝 `src/smartnav_bringup/systemd/smartnav-hmi.service.d/` 的設定（安裝方式在同資料夾的 README）。
 
-> 現在車上的放法不一樣：廠商驅動在 `~/welcoming_robot_ws/src/wheeltec_ws/`，跟我們的套件同一次 build
-> （2026-09-25 查 Pi 備份確認，與 `wheeltec` 分支 528 個檔案逐一相同）。那樣也能跑，**不用搬**；
-> 只是新裝的一律照上面分兩個 workspace。
+### 4. 設定檔（都放在 Pi 的 `~/.smartnav/`，不進 git）
 
-## 兩人協作（都在 master 上）
+| 檔案 | 內容 | 沒有這個檔時 |
+|---|---|---|
+| `access_policy.json` | 誰能去哪裡，例如 `{"vip_only_waypoints": ["貴賓室"], "guest_menu_exclude": ["起點"]}`；地點名稱要和地圖上標的一樣 | 用程式內建的預設（只有貴賓能去「貴賓室」、黑名單不能帶位） |
+| `secrets/bank_reception.yaml` | `telegram_bot_token: "…"`、`telegram_chat_id: "…"` | 不送通知 |
 
-| 要做的事 | 怎麼做 |
-|---|---|
-| 開始工作前 | `git pull --rebase`；子模組有更新時再 `git submodule update --init` |
-| frontier 子模組 | 指向我們的 fork [`xiange1209/frontier_exploration_ros2`](https://github.com/xiange1209/frontier_exploration_ros2/tree/smartnav-patches) 的 `smartnav-patches` 分支（上游 + 看門狗修補，說明見 `patches/`）。**2026-09-25 以前 clone 的要做一次**：`git pull` 之後依序執行 `git submodule sync`、`git submodule update --init`（分兩行打：Windows PowerShell 5.1 不認 `&&`），否則還是上游原版（`pack_car_code.py` 會擋） |
-| 推上去 | `git push origin master`。被拒絕＝對方先推了 → 先 `git pull --rebase` 再推。**不要 `--force`** |
-| 大一點的改動 | 開**英文名**的分支（例 `feature/auto-mapping`），做完跟對方說一聲再合進 master；分支**不刪** |
-| 改廠商驅動 | 到 `~/wheeltec_ws/`（`wheeltec` 分支的 clone）裡改、commit、`git push origin wheeltec`。**廠商碼不要進 master** |
-| 不進 git（已 gitignore） | `build/ install/ log/`、`frontend/dist/`、`node_modules/`、`.smartnav/secrets/`（Telegram token）、`.smartnav/face_database/` |
-| 在 Windows 上 | 子模組會被系統的 `autocrlf` 改成 CRLF，上車就壞 → `git -C src/frontier_exploration_ros2 config core.autocrlf false` 後重新簽出（`pack_car_code.py` 會擋並給完整指令） |
+銀行知識庫的內容在 `src/smartnav_llm/config/bank_faq.txt`，系統提示詞在同資料夾的 `system_prompt.txt`；
+換成別的場域時改這兩個檔就好，向量索引會在下次啟動時自動重建。
+
+## 使用
+
+1. **啟動平板網頁**：`ros2 launch smartnav_hmi hmi.launch.py`，平板的瀏覽器開 `http://<Pi 的 IP>:8080`。
+   要開機自動啟動，就寫一個 systemd 服務執行這一行（先載入 ROS 與 workspace 的環境）。
+2. **系統開關**（管理頁）：「全部開啟」啟動所有單元；展示時不想讓車子移動，按「示範模式（不行駛）」——
+   帶位要求照樣經過權限判斷，只是不會真的出發。
+3. **第一次使用**：遙控建圖 → 存地圖 → 在地圖上標地點（例如「貴賓室」「櫃檯」）→ 註冊人臉並選身分（貴賓／一般訪客／黑名單）。
+4. **迎賓頁**：來賓站到鏡頭前被認出後，可以用說的或打字對話，也可以按地點按鈕請機器人帶位。
+
+不用平板也能在終端機操作，腳本說明見 [`maprun/README.md`](maprun/README.md)。
+
+### 路線重播（教導-重現）
+
+阿克曼車不能原地旋轉，在窄轉角常常規劃不出可行的路線。這時改用「人開一次給它看」：
+錄下遙控走過的路線，之後用 Pure Pursuit 照著重播。
 
 ```bash
-# 建圖
-./maprun/run_nav_cc.sh mapping true
+# 錄製（服務在根命名空間）
+ros2 service call /record_path smartnav_msgs/srv/RecordPath "{action: 0}"                      # 開始，接著遙控車子
+ros2 service call /record_path smartnav_msgs/srv/RecordPath "{action: 1, name: '大廳到貴賓室'}"  # 停止並存檔
 
-# 定位＋導航（★ 兩個參數都要給，只給第一個會誤啟探索模式）
-./maprun/run_nav_cc.sh localization false
+# 重播（speed_scale 是倍率；實際速度由節點參數 follow_speed 決定，預設 0.15 m/s）
+ros2 action send_goal /follow_taught_path smartnav_msgs/action/FollowTaughtPath \
+  "{path_id: 'path_xxxx', reverse: false, speed_scale: 1.0}"
 ```
 
-## 開發時必須知道的幾件事
+### 沒有機器人也能試
 
-1. **改任何 `.msg`/`.srv`/`.action` 都要全 workspace 重建並重啟所有節點。**
-   type hash 會變，只重建部分套件的症狀是「節點都在跑、topic list 看得到，
-   但訂閱端一則訊息都收不到」，而且**不會有任何錯誤訊息**。
+`src/smartnav_sim` 在筆電的 WSL（Ubuntu 24.04）用 Gazebo 模擬底盤與光達，可以跑建圖與導航，
+教學在 [`src/smartnav_sim/README.md`](src/smartnav_sim/README.md)。
 
-2. **不要用 `pkill -f`。** 字串比對誤判過七次，最嚴重一次殺掉 IMU 補償節點
-   導致兩次建圖全毀，而健檢只查 `/scan` 與 `/odom` 所以完全沒發現。
-   用 `maprun/kill_node_cc.sh`。
+## 目錄
 
-3. **低電壓 20 V 只切馬達不切舵機**（韌體行為）。症狀是「方向舵會轉但車不走」——
-   先量電池，不要查 ROS。
+```
+.
+├── src/
+│   ├── smartnav_msgs/              介面定義（msg／srv／action）
+│   ├── smartnav_vision/            人臉偵測與 512 維向量（InsightFace）
+│   ├── smartnav_audio/             收音、切句、語音辨識（sherpa-onnx）
+│   ├── smartnav_llm/               對話：工具呼叫、知識庫檢索、連到 Ollama
+│   ├── smartnav_brain/             身分、權限、迎賓流程、通知行員、導航仲裁
+│   ├── smartnav_navigation_cc/     建圖、定位、規劃、路徑追蹤、教導-重現、自動探索
+│   ├── smartnav_hmi/               平板網頁（React＋FastAPI）與系統開關
+│   ├── smartnav_bringup/           分階段啟動與 systemd 設定
+│   ├── smartnav_sim/               Gazebo 模擬（筆電 WSL，不上車）
+│   └── frontier_exploration_ros2/  git 子模組：自動探索（上游的 fork，修補說明在 patches/）
+├── maprun/                         車上的操作腳本
+├── patches/                        對 frontier_exploration_ros2 的修補
+├── scripts/                        下載語音模型
+├── cyclonedds.xml                  DDS 設定
+└── CLAUDE.md                       給 AI 程式助理看的專案規則
+```
 
-4. **開機後 1.0~2.0 秒車子會自己前進 0.02 m/s**，那是廠商自檢，不是故障。
-   2.5 秒後才吃 ROS 指令。不要放在桌上開機。
+程式註解裡偶爾會提到 `maprun/tools_*`、`maprun/verify/` 這類路徑，那是開發期間的測試與分析工具，
+結案時已移出 repo（git 歷史裡還找得到）。
 
-5. **重複的節點會靜默污染數據。** 一天內重啟幾次導航之後，實測機器上同時有
-   四份卡住偵測器、三份雷達過濾節點；多份過濾節點**同時發布過濾後的雷達**，
-   定位收到交錯訊息，吻合度掉到 88%——而畫面上一切正常。
-   `run_nav_cc.sh` 現在會在啟動前偵測並拒絕啟動（要強制請設 `FORCE_NAV=1`）。
+## 踩過的坑
 
-6. **日誌不要用 `>` 覆蓋。** 8/17 當天八趟成功導航的 log 全被下一次重啟蓋掉，
-   數字留在報告裡但原始證據沒了。現在改成帶時間戳的檔＋符號連結指向最新。
+1. **改了 `.msg`／`.srv`／`.action` 要整個 workspace 重建，並重啟所有節點。** 只重建部分套件時，節點照跑、topic 也看得到，但訂閱端一則訊息都收不到，而且沒有任何錯誤訊息。
+2. **不要用 `pkill -f`。** 它比對整條指令列，誤殺過 IMU 補償節點，也常把下指令的 shell 一起殺掉；停節點用 `maprun/kill_node_cc.sh`。
+3. **重複的節點會悄悄打亂資料。** 重開導航前沒停乾淨，會同時跑好幾份過濾雷射的節點，定位跟著變差，畫面上卻看不出來。`maprun/run_nav_cc.sh` 啟動前會檢查。
+4. **`ros2 param get` 回傳的值不代表硬體真的照做。** 相機參數設 15 fps，查得到 15，實際輸出仍是 30 fps；要量實際的輸出才算數。
+5. **車子開著時不要換 Wi-Fi。** CycloneDDS 綁定開機時的網路位址，換網路後節點送不出資料（地圖、雷射、平板急停都不可靠），只能重開機。
+6. **電池電壓低到 20 V 時只切馬達、不切舵機**（廠商韌體的行為），症狀是「方向會轉但車不走」——先量電池，不要先查 ROS。
+7. **開機後 1～2 秒車子會自己往前動一點**，那是廠商的自檢，不是故障；不要放在桌上開機。
+8. **Astra 相機的音效卡編號每次開機都會變**，不要寫死（`maprun/run_asr_cc.sh` 會自己找）。
 
-7. **`ros2 param get` 不算驗證，要量行為。** 9/17 相機以 `color_fps:=15` 啟動，
-   `ros2 param get` 回 15、驅動的啟動 log 也印「640x480@15Hz」，
-   但 `ros2 topic hz` 實測 **29.64 Hz**——那次「降 fps 省 CPU」的改動
-   **在這台相機上從未生效**。參數伺服器存了值、log 印了值，
-   都不代表硬體照做；只有量到的輸出才算數。
+## 已知限制
 
-## 開發文件
-
-本專案的內部開發文件（實機日交接記錄、硬體驗收清單、廠商韌體分析、
-車上 AI agent 的操作手冊）**不隨此儲存庫發布**，隨部署包提供給實際操作的人。
-
-原因有二：一是那些文件記錄的是逐日的除錯過程與未完成項目，對外部讀者
-沒有參考價值；二是韌體分析的對象是廠商未公開發布的原始碼。
-
-這份 README 已涵蓋對外部讀者有意義的部分——系統架構、實測數據、
-設計取捨的理由，以及踩過的坑。
+- 全部功能同時開啟時，Pi 4 的處理器接近滿載。
+- 平面光達看不到比它低的障礙物（例如椅腳），場地要先清開。
+- 阿克曼底盤不能原地旋轉，通道需要約 1.2 公尺；最小迴轉半徑會隨左右方向與校正改變。
+- 自動探索建圖有功能，但還沒辦法自己建完整張圖；實際使用是遙控建圖。
+- 多人環境會收到旁人的聲音；貴賓偶爾沒被認出時，會暫時被當成一般訪客。
+- 語言模型仍可能**說錯**（管得住行動，管不住說話）；沒有活體偵測，不能當門禁使用。
 
 ## 授權
 
-MIT（見 [LICENSE](LICENSE)）。
-`wheeltec` 分支裡的 WHEELTEC 廠商程式碼依其原始授權條款。
+MIT（見 [LICENSE](LICENSE)）。`wheeltec` 分支裡的 WHEELTEC 廠商程式碼依其原始授權條款。

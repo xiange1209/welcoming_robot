@@ -183,3 +183,12 @@ HMI效能_*.md
 # 但車上現有的是放在 src/wheeltec_ws/ —— 誰把車上的 workspace 整包拷回來、或照舊習慣 clone 進來，
 # git add . 就會把 17 個廠商套件（528 檔）收進 master。同學規則明訂兩條線不合併，這裡先擋住。
 /src/wheeltec_ws/
+
+# ── 2026-12-05 結案：repo 只放程式 ──────────────────────────
+# 地圖、教導路徑、地點（~/.smartnav 的快照）與各次實驗的分析工具和數據，結案時移出 repo
+# （git 歷史裡還拿得到，例：git checkout ad54895 -- .smartnav）。
+# 整個 .smartnav/ 都不進版控，人臉庫、訪客紀錄、secrets 也一起擋住。
+.smartnav/
+maprun/tools_*/
+maprun/verify_out/
+maprun/logs/

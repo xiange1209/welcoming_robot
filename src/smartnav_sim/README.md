@@ -3,7 +3,7 @@
 在筆電的 WSL 裡模擬我們那台 senior_akm。導航鏈跟實車是**同一套**：同一支 launch、同一份參數檔。
 **在這裡調好的參數，直接就是車上要用的參數**，這也是做這個模擬的目的。
 
-> 只在筆電跑，不上車（`pack_car_code.py` 已排除這個套件）。安裝見 [`setup/README.md`](setup/README.md)。
+> 只在筆電跑，不上車。安裝見 [`setup/README.md`](setup/README.md)。
 
 **目錄**：[1. 第一次跑](#1-第一次跑10-分鐘) · [2. 看懂畫面與 log](#2-看懂畫面與-log) · [3. 做實驗的方法](#3-做實驗的方法) ·
 [4. 參數：調了會怎樣](#4-參數調了會怎樣) · [5. 建議的實驗](#5-建議先做的實驗) · [6. 模擬了什麼](#6-模擬了什麼沒模擬什麼) · [7. 疑難排解](#7-疑難排解)
@@ -228,11 +228,12 @@ ros2 launch smartnav_sim sim_explore.launch.py gui:=false 2>&1 | tee ~/base1.log
 
 ```bash
 ros2 launch smartnav_sim sim_explore.launch.py \
-  map_yaml:=/mnt/c/Users/<Windows 使用者名稱>/Desktop/專題/車子/.smartnav/map_database/data/map_127f250e543f.yaml
+  map_yaml:=<你的地圖>.yaml
 ```
 
-三張舊實驗室的圖：`map_79a3793e6c07`（7/31）、`map_6aa732f181c6`（7/31 第二張，原點在未知區，會自動換起點）、
-`map_127f250e543f`（8/03）。終端機一開始會印出牆塊數與起點。
+用車上建好的地圖（存在 `~/.smartnav/map_database/data/` 的 `.yaml`＋`.pgm`，複製到筆電）把真實場地搬進模擬；
+原點落在未知區的圖會自動換起點。終端機一開始會印出牆塊數與起點。
+（我們實驗用的實驗室地圖屬於實驗數據，結案時已移出 repo。）
 
 ### 實驗 4：`occ_threshold`（檔頭列的第一順位）
 
