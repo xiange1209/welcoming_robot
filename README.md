@@ -210,7 +210,7 @@ ros2 action send_goal /follow_taught_path smartnav_msgs/action/FollowTaughtPath 
 ```
 
 程式註解裡偶爾會提到 `maprun/tools_*`、`maprun/verify/` 這類路徑，那是開發期間的測試與分析工具，
-結案時已移出 repo（git 歷史裡還找得到）。
+結案時已移出 repo，git 歷史裡也已清除。
 
 ## 踩過的坑
 

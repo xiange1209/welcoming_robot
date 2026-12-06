@@ -38,9 +38,9 @@ BIOS 的虛擬化已經開了，缺的只是 Windows 的一個元件。
 
 ## 第 1 步：安裝 Ubuntu 24.04 到 D 槽
 
-1. 開一般權限的 PowerShell，貼上：
+1. 開一般權限的 PowerShell，貼上（`<repo 位置>` 換成你 clone 下來的資料夾）：
    ```
-   powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Desktop\專題\車子\src\smartnav_sim\setup\setup_wsl.ps1"
+   powershell -ExecutionPolicy Bypass -File "<repo 位置>\src\smartnav_sim\setup\setup_wsl.ps1"
    ```
 2. 它會依序顯示 `1/4 … 4/4`：檢查第 0 步有沒有做 → 檢查 D 槽空間 → 把 Ubuntu 裝到 `D:\WSL\Ubuntu-24.04` →
    建 `.wslconfig`（WSL 最多用 12 GB 記憶體、8 核心，swap 放 D 槽）
@@ -52,7 +52,7 @@ BIOS 的虛擬化已經開了，缺的只是 Windows 的一個元件。
 4. 回到原本的 PowerShell，它會把最後幾步做完，最後印出：
    ```
    完成。下一步：開始功能表開「Ubuntu 24.04」，在裡面執行：
-     bash "/mnt/c/Users/<你的使用者名稱>/Desktop/專題/車子/src/smartnav_sim/setup/setup_ubuntu.sh"
+     bash "/mnt/c/Users/<你的使用者名稱>/<repo 資料夾>/src/smartnav_sim/setup/setup_ubuntu.sh"
    ```
    **把印出來的那一行 `bash "…"` 整行複製起來**（已經換成你這台電腦的路徑了）
 
@@ -97,8 +97,8 @@ ros2 launch smartnav_sim sim_explore.launch.py # ④ 自動建圖模擬（用法
 | 視窗間歇性崩潰 | WSLg 已知問題（gz-sim #3335） | 模擬本身用 `-s --headless-rendering`（不開視窗），另開 rviz2 看 |
 | `glxinfo` 顯示 llvmpipe | 沒用上顯卡，退回 CPU 軟體算圖（microsoft/WSL #12412） | 能跑但慢；確認 `MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA` 有設、顯卡驅動是新的 |
 | 模擬很慢、車動作像慢動作 | RTF（模擬時間／真實時間）< 1 | ★ 部分節點用牆鐘計時，RTF < 1 時逾時會提早觸發，模擬裡的「卡住」可能是假象 |
-| build 出現 `\r` 或 bad interpreter | Windows 端檔案變成 CRLF | repo 的 `.gitattributes` 已設 `eol=lf`；frontier 子模組要另外設（見 repo README「兩人協作」） |
-| 3 步的 ③ 少了 frontier | 子模組沒初始化 | 在 Windows 的 `車子/` 跑 `git submodule update --init`，再重跑第 2 步 |
+| build 出現 `\r` 或 bad interpreter | Windows 端檔案變成 CRLF | repo 的 `.gitattributes` 已設 `eol=lf`；frontier 子模組要另外設：依序跑 `git -C src/frontier_exploration_ros2 config core.autocrlf false`、`git -C src/frontier_exploration_ros2 rm -rq --cached .`、`git -C src/frontier_exploration_ros2 reset -q --hard`（從上游的 LF 重新簽出） |
+| 3 步的 ③ 少了 frontier | 子模組沒初始化 | 在 repo 根目錄跑 `git submodule update --init`，再重跑第 2 步 |
 | 看到車上 Pi 的話題 | 跟 Pi 在同一個網路、互相發現 | `~/.bashrc` 已設 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`，開新視窗生效 |
 
 ## 完整移除

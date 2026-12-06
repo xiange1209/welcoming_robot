@@ -108,7 +108,7 @@ ros2 run smartnav_sim map_area --watch 30     # 每 30 秒印一次「已知空�
 
 分兩類：**A 是要驗證、會上車的導航參數**；**B 是模擬器自己的開關**。
 
-### A1. 探索器（`車子/src/smartnav_navigation_cc/config/frontier_explore_cc.yaml`）
+### A1. 探索器（`src/smartnav_navigation_cc/config/frontier_explore_cc.yaml`）
 
 檔案裡每個參數都有很長的註解寫當初為什麼設這個值，改之前先讀。標 ★ 的是檔頭寫明「待模擬驗證」的。
 
@@ -136,7 +136,7 @@ ros2 run smartnav_sim map_area --watch 30     # 每 30 秒印一次「已知空�
 | `defer_max_sec` | 同檔 :144 | 18 | 探索中先讓 explorer 自己處理，最多等這麼久才強制取消 | ★ **不要改成 15**：檢查是每 5 秒一次，實際生效大約在 20 秒，改小會跟 explorer 搶 |
 | `min_speed` | `cmd_vel_floor_cc_node.py:114` | 0.095 | 把低於死區的速度抬上來 | 小於 0.085 就等於沒抬 |
 
-### A3. nav2（`車子/src/smartnav_navigation_cc/config/nav2_senior_akm_cc.yaml`）
+### A3. nav2（`src/smartnav_navigation_cc/config/nav2_senior_akm_cc.yaml`）
 
 | 參數 | 行號 | 現值 | 調大 | 調小 |
 |---|---|---|---|---|
@@ -155,7 +155,6 @@ ros2 run smartnav_sim map_area --watch 30     # 每 30 秒印一次「已知空�
    否則偶發失敗的最後一個目標，還沒輪到重試就被收尾
 3. **explorer 無進展逾時（15）＜ nav2 進度檢查（20）**：讓 explorer 先放棄並記下失敗，
    而不是讓 nav2 進入恢復動作（原地前後移）
-4. 改完 1～3 相關的參數，在 Windows 的 `專題/` 跑一次 `python scripts/explore_watchdog/test_explore_fixes.py`（本機才有），規則 1 它會自動檢查
 
 ### B. 模擬器自己的開關（啟動時加在指令後面，例如 `… sim_explore.launch.py gui:=false realism:=false`）
 
@@ -199,10 +198,10 @@ ros2 launch smartnav_sim sim_explore.launch.py gui:=false 2>&1 | tee ~/base1.log
 
 另開視窗 `ros2 run smartnav_sim map_area --watch 30`。記下最後面積、怎麼結束的。
 
-**2026-09-26 的調參紀錄**（每組 1～2 次，全部 log 在本機 `專題/backups/研究數據/模擬調參_20260926/`，`結果總表.md` 可直接引用）：
+**2026-09-26 的調參紀錄**（每組 1～2 次）：
 
 第一輪只調參數（`occ_threshold`、迴轉半徑、`footprint_padding`、規劃時間）8 組都沒有穩定改善。
-原因在 explorer 的選點邏輯，所以改了 fork 的程式（修補 0002，見 `車子/patches/`），再在修補版上找參數：
+原因在 explorer 的選點邏輯，所以改了 fork 的程式（修補 0002，見 `patches/`），再在修補版上找參數：
 
 | 設定 | 瓶頸測試場（全場約 42 m²） | 北門關閉版（約 36 m²） |
 |---|---|---|
@@ -277,8 +276,8 @@ FootprintApproach（車身外框內湊滿 `min_points` 6 點就判定「0 秒後
 
 **預設**：`self_echo_filter` 開（path_teach 在節點內過濾，零延遲）；`collision_scan_topic` 維持 `/scan`。
 `/scan_nav` 是 Python 的 scan_filter 轉發的，9/29 建圖時它的輸出斷訊過 1~5 秒，而防撞 2 秒沒資料就停車；
-模擬的薄板每幀都是完整回波（約 38 點），比實車「八成無效、邊緣漏」嚴苛。所以要不要切，先用
-`~/maprun/tools_0930/scan_self_echo.py` 在實車上量 —— 它會直接印出「防撞維持 /scan／建議切／必須切」。
+模擬的薄板每幀都是完整回波（約 38 點），比實車「八成無效、邊緣漏」嚴苛。所以要不要切，要先在實車上統計
+車身外框內的雷射點數，看會不會湊滿防撞的 `min_points`（量測工具沒有收進 repo）。
 
 ---
 
@@ -292,9 +291,9 @@ TF `odom_combined → base_footprint → {base_link, laser}`，吃 `/cmd_vel`。
 | 車體幾何 | 原點在**後軸**；軸距／輪距 0.322、胎徑 0.125、外框 −0.09～+0.40 | 韌體 `robot_select_init.h`、nav2 footprint |
 | 光達 | ls_N10：每圈 390 點、0.15～12 m、10 Hz、雜訊 1 cm，從 −180° 起算 | `wheeltec_param.yaml`；390 點由「車尾 80° 內 87 根」推估，待 V0 核對 |
 | **線速度死區** | 0.085 m/s 以下不動 | 8/24 逐筆 1583 筆 |
-| **最小迴轉半徑** | 左 1.030／右 1.183 m | 8/29 實測（`車子/README.md`） |
+| **最小迴轉半徑** | 左 1.030／右 1.183 m | 8/29 實測 |
 | **機械零位偏移** | 下 0 往左偏 +0.235 rad/m；導航鏈的 `steering_trim` 剛好補回 | 8/29 `steer_asym_check` |
-| 命令看門狗 | 1 秒沒指令就停 | 韌體（`docs/底盤與韌體分析.md`） |
+| 命令看門狗 | 1 秒沒指令就停 | 韌體 |
 | 里程計 | 後輪輪速積分（取代實車的 EKF），有輪胎側滑造成的自然誤差 | Gazebo AckermannSteering |
 
 粗體三項在 `akm_realism` 節點，`realism:=false` 可以關掉做對照。
