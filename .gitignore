@@ -186,7 +186,7 @@ HMI效能_*.md
 
 # ── 2026-12-05 結案：repo 只放程式 ──────────────────────────
 # 地圖、教導路徑、地點（~/.smartnav 的快照）與各次實驗的分析工具和數據，結案時移出 repo
-# （git 歷史裡還拿得到，例：git checkout ad54895 -- .smartnav）。
+# （2026-12-06 已連 git 歷史一起清掉）。
 # 整個 .smartnav/ 都不進版控，人臉庫、訪客紀錄、secrets 也一起擋住。
 .smartnav/
 maprun/tools_*/

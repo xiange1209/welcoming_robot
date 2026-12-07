@@ -52,8 +52,8 @@
 - 環境：`~/.bashrc` 已 source `/opt/ros/jazzy/setup.bash` 與 `~/welcoming_robot_ws/install/setup.bash`，
   `CYCLONEDDS_URI` 指向 repo 的 `cyclonedds.xml`。HMI 由 systemd 的 `smartnav-hmi.service` 開機自動啟動。
 - 工具路徑：操作腳本在 `~/welcoming_robot_ws/src/smartnav_ws/maprun/`；**資料**寫在 `~/maprun/verify_out`、`~/maprun/logs`（不進 git）。
-  ★ 2026-12-05 結案：測試與分析工具（`day_test.sh`、`tools_*`、`verify/`）與實驗數據已移出 repo，2026-12-06 連 git 歷史一起清掉（master 與 `v1.0` 改寫、force-push）；repo 只放程式，不要再把它們加回來。
-  12/6 之前 clone 的：先備份自己還沒推的改動，再 `git fetch origin`、`git reset --hard origin/master`；舊的分支與標籤不要再推回 GitHub（會把清掉的歷史帶回去）。
+  ★ 2026-12-05 結案：測試與分析工具（`day_test.sh`、`tools_*`、`verify/`）與實驗數據已移出 repo，2026-12-06 連 git 歷史一起清掉（master 與 `v1.0` 改寫、force-push），2026-12-07 再改寫一次 commit 說明（master、wheeltec、`v1.0` 都換號，檔案沒變）；repo 只放程式，不要再把它們加回來。
+  12/7 之前 clone 的（含車上 `smartnav_ws`、`wheeltec_ws` 兩個）：先備份自己還沒推的改動，再 `git fetch origin`、`git reset --hard origin/master`（`wheeltec_ws` 用 `origin/wheeltec`）；**不要 `git pull`**（會把舊歷史合併回來），舊的分支與標籤也不要再推回 GitHub（會把清掉的歷史帶回去）。
   HMI 的「一鍵驗證」已移除（2026-10-29）。
 - 執行期資料（`~/.smartnav`）**不進 git**；`~/.smartnav/secrets/`、人臉庫、`visit_log.db` 絕對不能 commit、印出或打包帶走
   （repo 是**公開**的）。

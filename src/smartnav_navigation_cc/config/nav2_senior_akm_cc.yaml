@@ -255,8 +255,8 @@ controller_server:
     FollowPath:
       # ★★ 2026-11-03：MPPI -> Regulated Pure Pursuit（RPP）★★
       #
-      # 舊 MPPI 設定與它全部的調參紀錄在 git 6602784（本次修改之前的版本）：
-      #     git show 6602784:src/smartnav_navigation_cc/config/nav2_senior_akm_cc.yaml
+      # 舊 MPPI 設定與它全部的調參紀錄在 git bed24aa（本次修改之前的版本）：
+      #     git show bed24aa:src/smartnav_navigation_cc/config/nav2_senior_akm_cc.yaml
       # 退路：把那份的 FollowPath 區塊貼回來、velocity_smoother 改回 ±0.25 / ±1.0、
       #       package.xml 依賴改回 nav2_mppi_controller。
       #

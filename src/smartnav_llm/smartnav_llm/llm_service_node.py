@@ -569,7 +569,7 @@ class LLMServiceNode(Node):
         #   症狀都是「平板打字沒反應」，看起來像 LLM 壞了。
         #
         #   降級是安全的：ROS 的 client 會持續探索，server 晚點起來照樣能用；
-        #   真的沒起來時工具呼叫會自己逾時並回報（工具例外已於 cfcf124 修過
+        #   真的沒起來時工具呼叫會自己逾時並回報（工具例外已於 92fe673 修過
         #   不會炸穿對話）。對話一定可用，比「全部或全不」好。
         _wait_budget = float(self.services_wait_timeout_sec)
         _deadline = (time.monotonic() + _wait_budget) if _wait_budget > 0 else float("inf")

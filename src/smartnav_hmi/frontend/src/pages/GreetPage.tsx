@@ -50,7 +50,7 @@ function StatsLine({ stats }: { stats: ChatStats }) {
 function Bubble({ message }: { message: ChatMessage }) {
   const mine = message.role === "user";
 
-  /* ★ 2026-11-10 使用者要求改回：只要有說話就顯示文字。43164ba 曾讓黑名單公告、「我要倒車…」、
+  /* ★ 2026-11-10 使用者要求改回：只要有說話就顯示文字。d677fab 曾讓黑名單公告、「我要倒車…」、
      迎賓詞這類非 LLM 的語音不畫成泡泡（後端仍標 hidden，朗讀照常，見 tts.ts）；現在一律顯示。 */
 
   return (
