@@ -104,6 +104,8 @@ ollama pull bge-m3
 
 讓 Ollama 接受區域網路的連線：設定環境變數 `OLLAMA_HOST=0.0.0.0` 後重開 Ollama，防火牆放行 TCP 11434。
 機器人會依序試 `src/smartnav_llm/smartnav_llm/llm_service_node.py` 裡 `ollama_candidates` 列的位址，把它改成你筆電的 IP 或電腦名稱。
+平板管理頁「選擇語言模型」的預設清單（`src/smartnav_hmi/smartnav_hmi/modules/chat/llm_profile.py`）寫的是我們兩台筆電的位址，
+不用改程式：在 Pi 上放一份 `~/.smartnav/llm_profiles.json`（格式見該檔開頭的說明）就會取代它。
 
 ### 2. Raspberry Pi：系統與相依套件
 
@@ -186,6 +188,67 @@ ros2 action send_goal /follow_taught_path smartnav_msgs/action/FollowTaughtPath 
 
 `src/smartnav_sim` 在筆電的 WSL（Ubuntu 24.04）用 Gazebo 模擬底盤與光達，可以跑建圖與導航，
 教學在 [`src/smartnav_sim/README.md`](src/smartnav_sim/README.md)。
+
+## 只用車子（建圖、導航，不做迎賓）
+
+只想讓這台阿克曼車建圖和導航、在上面做自己的題目的話，人臉、語音、語言模型、平板前端都不用裝。
+`smartnav_navigation_cc` 在我們自己的套件裡只依賴 `smartnav_msgs` 和自動探索的子模組（其他是 Nav2、slam_toolbox 這些 ROS 套件，rosdep 會裝），可以單獨建：
+
+```bash
+# 先照「安裝 → 3. 建置」的第 1 步建好底層（wheeltec 分支）並 source
+git clone --recurse-submodules https://github.com/xiange1209/welcoming_robot.git ~/welcoming_robot_ws
+cd ~/welcoming_robot_ws
+ln -s ~/welcoming_robot_ws/maprun ~/maprun
+cp cyclonedds.xml ~/
+rosdep install --from-paths src/smartnav_msgs src/smartnav_navigation_cc src/frontier_exploration_ros2 --ignore-src -r -y
+colcon build --packages-up-to smartnav_navigation_cc   # 只會建 smartnav_msgs、frontier_exploration_ros2、smartnav_navigation_cc
+source install/setup.bash
+```
+
+`maprun/` 的腳本寫死了使用者名稱 `user`（`/home/user/...`），換了使用者名稱要一起改。
+
+建圖（遙控，最穩）：
+
+```bash
+~/maprun/run_sensors_cc.sh             # 終端機 1：底盤＋光達＋IMU 補償。啟動後幾秒內車子不要動（在校準 IMU）
+~/maprun/run_nav_cc.sh mapping false   # 終端機 2：建圖模式，不自動探索
+~/maprun/create_map_cc.sh lab          # 終端機 3：開始建一張叫 lab 的圖，這個指令會一直等到存檔
+ros2 run smartnav_navigation_cc teleop_keyboard_cc   # 終端機 4：遙控走完整個場地（按著才動、放開就停）
+ros2 service call /finish_map std_srvs/srv/Trigger   # 走完：存檔、登錄到地圖清單，並切到定位模式
+```
+
+遙控請用上面這支 `teleop_keyboard_cc`，**不要用原廠的 `teleop_twist_keyboard`**：
+它按一下方向鍵車子就會一直開，直到按下一個鍵才停（原因寫在 `teleop_keyboard_cc_node.py` 開頭）。
+一趟建圖最多 30 分鐘，時間到會自動存下目前的圖。
+
+導航（地圖座標，單位公尺）：
+
+```bash
+ros2 action send_goal /navigate smartnav_msgs/action/Navigate \
+  "{use_target_pose: true, target_pose: {position: {x: 1.0, y: 0.5}, orientation: {w: 1.0}}}"
+```
+
+下次開機只要跑終端機 1、2（`run_nav_cc.sh` 不帶參數＝有地圖就直接定位）。
+這條路不經過 `nav_arbiter`，沒有身分權限判斷。
+參數怎麼調、為什麼這樣調、出問題怎麼查，都在 [`src/smartnav_navigation_cc/README.md`](src/smartnav_navigation_cc/README.md)；
+這台車有兩項不做就導航不準的硬體補償（IMU 零偏、轉向零位），在同一份文件第 7 節，換車或動過底盤時先看那一節。
+
+不接底盤的時候，用 `~/maprun/run_fake_robot_cc.sh` 取代終端機 1，就能跑同一套流程（虛擬底盤照阿克曼的限制模擬，不能原地旋轉）。
+
+## 接手這台車
+
+車上的 Raspberry Pi 實際的擺法跟上面的安裝步驟不一樣（兩種都能跑，**不用搬**）：
+
+```
+~/welcoming_robot_ws/          colcon workspace（在這裡 colcon build）
+├── src/smartnav_ws/           這個 repo，master 分支
+└── src/wheeltec_ws/           同一個 repo 的 wheeltec 分支（廠商驅動）
+~/.smartnav/                   執行期資料：地圖、地點、教導路徑、人臉庫、知識庫、secrets（不進 git）
+```
+
+- 車上是**複製式安裝**（沒有 `--symlink-install`）：改了 `src` 一定要 `colcon build --packages-select <套件>`，再重啟用到它的節點才會生效。
+- 平板網頁由 systemd 服務 `smartnav-hmi` 開機自動啟動；改了 HMI 之後 `sudo systemctl restart smartnav-hmi`。
+- `src/smartnav_ws` 留在 master、`src/wheeltec_ws` 留在 wheeltec，兩個不要互相切換分支。
 
 ## 目錄
 
