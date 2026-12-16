@@ -22,14 +22,15 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export LOGDIR=/home/user/maprun/logs
 mkdir -p "$LOGDIR"
 
-# ★★ 2026-10-22 雙板模式 ★★
-# ~/.smartnav/dualboard_role（內容 A 或 B）存在 → 套用雙板的 DDS 設定（domain 42、只走 eth0、SUBNET）。
+# ★★ 2026-10-22 雙板模式（實驗功能，預設不啟用）★★
+# 雙板＝多一塊 Pi（B 板）專門跑感知。它的設定腳本（overlay.sh、dualboard_mode.sh 與說明）結案時已移出 repo，
+# 所以這段平常什麼都不做（＝單板）：要 ~/.smartnav/dualboard_role（內容 A 或 B）存在、而且找得到 dualboard/overlay.sh，
+# 才會套用雙板的 DDS 設定（domain 42、只走 eth0、SUBNET）。
 # 為什麼放在這裡：HMI 的「定位＋導航」單元走 run_nav_cc.sh，那支一開頭就 source 這個檔；
 # 上面幾行會把 domain 洗回 0、範圍洗回 LOCALHOST，HMI（systemd，domain 42）就看不到自己開出來的導航。
-# 所有 run_*.sh、verify_*.sh 都 source 這個檔，所以只在這裡判斷一次。
-# 回到單板：~/maprun/dualboard/dualboard_mode.sh off（不存在標記檔時這段什麼都不做＝完全是單板行為）。
+# 所有 run_*.sh 都 source 這個檔，所以只在這裡判斷一次。
 _DB_ROLE_FILE="${SMARTNAV_ROLE_FILE:-/home/user/.smartnav/dualboard_role}"
-_DB_DIR="${DUALBOARD_DIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/dualboard}"   # ★ 10/29：repo 裡的 dualboard/
+_DB_DIR="${DUALBOARD_DIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/dualboard}"   # 跟 env.sh 同一層的 dualboard/（不在 repo 裡）
 if [ -f "$_DB_ROLE_FILE" ] && [ -f "$_DB_DIR/overlay.sh" ]; then
   source "$_DB_DIR/overlay.sh"
 fi

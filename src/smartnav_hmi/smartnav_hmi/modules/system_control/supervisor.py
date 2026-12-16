@@ -20,7 +20,7 @@ SIGINT_GRACE_SEC = 20.0
 SIGTERM_GRACE_SEC = 5.0
 SESSION_READY_SEC = 0.5
 
-# ★★ 2026-10-22 雙板（maprun/dualboard/README_雙板設定.md）★★
+# ★★ 2026-10-22 雙板（實驗功能，預設不啟用；設定腳本與說明結案時已移出 repo）★★
 # B 板（4 GB，感知板）開機自動運作這四個單元：Astra S 相機（人臉模式）、人臉、認證、語音輸入。
 # A 的 HMI 在雙板模式下**不啟動也不停止它們**：
 #   - A 沒有 Astra S，啟動相機與語音會失敗；
