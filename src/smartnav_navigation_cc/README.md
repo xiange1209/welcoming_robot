@@ -2,8 +2,8 @@
 
 wheeltec **senior_akm**（奧克曼常規型）阿克曼底盤的建圖與導航功能包，ROS 2 Jazzy / Raspberry Pi 4。
 
-這是 `smartnav_navigation` 的重寫版本，**不修改也不依賴原本的套件**，兩者可以並存在同一個
-workspace 裡，但**同一時間只能啟動其中一套**（對外服務名稱相同）。
+這是舊套件 `smartnav_navigation` 的重寫版本。舊套件已經刪除，導航只用這個套件；
+第 1 節留著當初為什麼要重寫的紀錄。
 
 ---
 
@@ -116,7 +116,7 @@ map_service_cc 決定模式 → 模式就緒（TF 有了） → 呼叫 /lifecycl
 ### 4.1 前置
 
 ```bash
-~/maprun/run_sensors_cc.sh          # 等同 ros2 launch turn_on_wheeltec_robot wheeltec_sensors.launch.py
+~/maprun/run_sensors_cc.sh          # 等同 ros2 launch smartnav_navigation_cc sensors_cc.launch.py（取代原廠的 wheeltec_sensors.launch.py）
 ```
 
 底盤、雷達、EKF、robot_state_publisher 必須先起來。**沒有 `/scan` 的話，
